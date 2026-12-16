@@ -20,7 +20,7 @@
 
 ![Map of all drives](docs/map.png)
 
-Balai ("broom" in French) is a maintenance tool for everyday Windows users. It shows what fills your drives, removes what is no longer needed, and cleans up after software that uninstalls badly. It explains what it does in plain language, and asks before deleting anything.
+Balai is a maintenance tool for everyday Windows users. It shows what fills your drives, removes what is no longer needed, and cleans up after software that uninstalls badly. It explains what it does in plain language, and asks before deleting anything.
 
 It runs entirely on your PC and sends nothing over the Internet.
 
