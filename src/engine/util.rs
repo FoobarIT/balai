@@ -1,5 +1,5 @@
 use crate::lang::{self, Lang};
-use crate::tr;
+use crate::{msg, tr};
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -65,6 +65,19 @@ pub fn format_age(time: SystemTime) -> String {
     }
 }
 
+/// « il y a 3 jours ». `time` est en secondes depuis 1970.
+pub fn format_ago(time: u64) -> String {
+    let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(time);
+    let minutes = SystemTime::now()
+        .duration_since(time)
+        .map_or(0, |d| d.as_secs() / 60);
+    match minutes {
+        0..60 => tr!("il y a {} min", minutes.max(1)),
+        60..1440 => tr!("il y a {} h", minutes / 60),
+        _ => tr!("il y a {}", format_age(time)),
+    }
+}
+
 pub fn env_path(var: &str) -> Option<PathBuf> {
     std::env::var_os(var)
         .map(PathBuf::from)
@@ -78,6 +91,103 @@ pub fn is_inside(path: &Path, base: &Path) -> bool {
     base.components()
         .map(lower)
         .all(|b| parts.next() == Some(b))
+}
+
+/// Place Balai dans le dossier de Windows. Un clic droit ou une fenêtre de choix le
+/// laisse dans un dossier de l'utilisateur, qu'il empêcherait alors de supprimer.
+pub fn leave_folder() {
+    if let Some(windows) = env_path("SystemRoot") {
+        let _ = std::env::set_current_dir(windows);
+    }
+}
+
+pub fn is_windows_folder(path: &Path) -> bool {
+    env_path("SystemRoot").is_some_and(|windows| is_inside(path, &windows))
+}
+
+/// Pourquoi Balai refuse de supprimer cet élément, même si on le lui demande.
+pub fn deletion_refusal(path: &Path) -> Option<&'static str> {
+    const PROGRAMS: [&str; 3] = ["program files", "program files (x86)", "programdata"];
+    // Rangés avec les logiciels, mais utiles à Windows ou à plusieurs d'entre eux.
+    const SHARED: [&str; 5] = [
+        "common files",
+        "microsoft",
+        "package cache",
+        "packages",
+        "windowsapps",
+    ];
+    let path = real_path(path);
+    if path.parent().is_none() {
+        return Some(msg!("Un disque entier ne se supprime pas."));
+    }
+    if std::env::current_exe().is_ok_and(|exe| is_inside(&exe, &path)) {
+        return Some(msg!("Balai se trouve à cet endroit."));
+    }
+
+    let needed = msg!("Windows en a besoin : Balai ne le supprime pas.");
+    let home = std::env::home_dir().unwrap_or_default();
+    let mut important = vec![home.clone(), home.join("AppData")];
+    important.extend(["Local", "LocalLow", "Roaming"].map(|n| home.join("AppData").join(n)));
+    let variables = [
+        "SystemRoot",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+        "PUBLIC",
+        "OneDrive",
+    ];
+    important.extend(variables.iter().filter_map(|v| env_path(v)));
+    let personal = super::places::personal_folders().iter();
+    important.extend(personal.map(|(_, folder)| folder.clone()));
+    if is_windows_folder(&path) || important.iter().any(|i| is_inside(i, &path)) {
+        return Some(needed);
+    }
+    let same = |a: Option<&Path>, b: Option<&Path>| matches!((a, b), (Some(a), Some(b)) if is_inside(a, b) && is_inside(b, a));
+    if same(path.parent(), home.parent()) {
+        return Some(msg!(
+            "C'est le dossier personnel d'un utilisateur de ce PC."
+        ));
+    }
+
+    if is_protected(&path) {
+        let names: Vec<String> = path
+            .components()
+            .skip(2)
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect();
+        let software = match &names[..] {
+            [place, name, ..] => {
+                PROGRAMS.contains(&place.as_str())
+                    && !SHARED.contains(&name.as_str())
+                    && !name.starts_with("windows")
+            }
+            _ => false,
+        };
+        if !software {
+            return Some(needed);
+        }
+    }
+    None
+}
+
+/// Écriture complète d'un chemin : « PROGRA~1 » ou un lien ne trompent personne.
+/// L'élément lui-même n'est pas suivi si c'est un lien.
+fn real_path(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    // Un lien est supprimé sans toucher à ce qu'il vise : son propre nom compte.
+    let is_link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
+    let real = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if is_link => {
+            parent.canonicalize().map(|parent| parent.join(name))
+        }
+        _ => path.canonicalize(),
+    };
+    let Ok(real) = real else { return path };
+    let text = real.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
 }
 
 /// Emplacements gérés par Windows ou par les installateurs : le logiciel les
@@ -316,6 +426,45 @@ mod tests {
         assert!(is_protected(Path::new(r"Q:\Windows\a.dll")));
         assert!(!is_protected(Path::new(r"C:\WindowsPhotos\a.jpg")));
         assert!(!is_protected(Path::new(r"D:\Films\boot\a.mkv")));
+    }
+
+    #[test]
+    fn important_places_cannot_be_deleted() {
+        let refused = |path: &Path| deletion_refusal(path).is_some();
+        let home = std::env::home_dir().unwrap();
+        let programs = env_path("ProgramFiles").unwrap();
+        let windows = env_path("SystemRoot").unwrap();
+        for path in [
+            PathBuf::from(r"C:\"),
+            PathBuf::from(r"Q:\"),
+            windows.join("System32"),
+            windows.clone(),
+            home.parent().unwrap().to_path_buf(),
+            home.clone(),
+            home.with_file_name("Quelqu'un d'autre"),
+            home.join("AppData"),
+            home.join(r"AppData\Local"),
+            PathBuf::from(home.to_string_lossy().to_uppercase()),
+            home.join(r"AppData\.."),
+            programs.clone(),
+            programs.join("Common Files"),
+            programs.join("Windows Defender"),
+            programs.join("WindowsApps"),
+            PathBuf::from(r"C:\PROGRA~1"),
+            PathBuf::from(r"C:\pagefile.sys"),
+            PathBuf::from(r"Q:\System Volume Information"),
+            PathBuf::from(r"Q:\Program Files"),
+            std::env::current_exe().unwrap(),
+        ] {
+            assert!(refused(&path), "{}", path.display());
+        }
+        for (_, folder) in crate::engine::places::personal_folders() {
+            assert!(refused(folder), "{}", folder.display());
+            assert!(!refused(&folder.join("Vieux projet")));
+        }
+        assert!(!refused(&programs.join("Vieux logiciel")));
+        assert!(!refused(Path::new(r"Q:\Program Files\Jeu\son.wav")));
+        assert!(!refused(Path::new(r"Q:\Jeux")));
     }
 
     #[test]

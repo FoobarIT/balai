@@ -120,6 +120,8 @@ pub enum Kind {
 pub struct Report {
     pub cleaned: Vec<String>,
     pub failed: Vec<String>,
+    /// Fichiers et dossiers que Windows a refusé de supprimer.
+    pub refused: Vec<PathBuf>,
 }
 
 impl Leftover {
@@ -659,6 +661,7 @@ pub(super) fn remove_with(
     let mut report = Report {
         cleaned: Vec::new(),
         failed: Vec::new(),
+        refused: Vec::new(),
     };
     for leftover in chosen {
         if progress.cancelled() {
@@ -668,7 +671,14 @@ pub(super) fn remove_with(
         let gone = leftover.proof.holds(&leftover.folder);
         let registry_done =
             gone && backups.is_some_and(|folder| remove_registry(&leftover, folder).is_ok());
-        if registry_done && recycle_files(&leftover, progress) {
+        let refused = if registry_done {
+            recycle_files(&leftover, progress)
+        } else {
+            Vec::new()
+        };
+        let done = registry_done && refused.is_empty();
+        report.refused.extend(refused);
+        if done {
             report.cleaned.push(leftover.name);
         } else {
             report.failed.push(leftover.name);
@@ -677,7 +687,8 @@ pub(super) fn remove_with(
     report
 }
 
-fn recycle_files(leftover: &Leftover, progress: &Progress) -> bool {
+/// Renvoie ce que Windows a refusé de supprimer.
+fn recycle_files(leftover: &Leftover, progress: &Progress) -> Vec<PathBuf> {
     let shortcuts = leftover.traces.iter().filter_map(|t| match &t.kind {
         Kind::Shortcut(path) => Some(path),
         _ => None,
@@ -693,7 +704,7 @@ fn recycle_files(leftover: &Leftover, progress: &Progress) -> bool {
     } else {
         winapi::recycle(files, progress)
     };
-    report.failed.is_empty()
+    report.failed
 }
 
 /// Rien n'est retiré du registre tant que la sauvegarde n'est pas écrite.

@@ -1,8 +1,8 @@
-use super::Headline;
 use super::disk::recycle_summary;
+use super::{Headline, Refused};
 use crate::engine::duplicates::{self, Group, Keep, Options};
 use crate::engine::places;
-use crate::engine::task::{Poll, Task};
+use crate::engine::task::{Task, take_finished};
 use crate::engine::util::{count_of, format_age, format_size};
 use crate::engine::winapi::{self, RecycleReport};
 use crate::tr;
@@ -34,6 +34,7 @@ pub struct DuplicatesView {
     keep: Keep,
     confirming: Option<Vec<PathBuf>>,
     message: Option<String>,
+    pub refused: Refused,
     advanced: bool,
 }
 
@@ -56,6 +57,7 @@ impl Default for DuplicatesView {
             keep: Keep::Oldest,
             confirming: None,
             message: None,
+            refused: Refused::default(),
             advanced: false,
         }
     }
@@ -113,6 +115,7 @@ impl DuplicatesView {
         };
         let options = self.options;
         self.message = None;
+        self.refused = Refused::default();
         self.searching = Some(ui::spawn(ctx, move |progress| {
             duplicates::find(&roots, options, progress)
         }));
@@ -124,35 +127,20 @@ impl DuplicatesView {
     }
 
     pub fn poll(&mut self) {
-        if let Some(task) = &self.searching {
-            match task.poll() {
-                Poll::Pending => {}
-                Poll::Done(result) => {
-                    self.searching = None;
-                    if let Some(groups) = result {
-                        self.set_groups(groups);
-                    }
-                }
-                Poll::Crashed => {
-                    self.searching = None;
-                    self.message =
-                        Some(tr!("Une erreur interne a interrompu la recherche.").into());
-                }
+        match take_finished(&mut self.searching) {
+            Some(Some(Some(groups))) => self.set_groups(groups),
+            Some(None) => {
+                self.message = Some(tr!("Une erreur interne a interrompu la recherche.").into());
             }
+            // Rien de fini, ou recherche annulée.
+            None | Some(Some(None)) => {}
         }
-        if let Some(task) = &self.recycling {
-            match task.poll() {
-                Poll::Pending => {}
-                Poll::Done(report) => {
-                    self.recycling = None;
-                    self.recycled(report);
-                }
-                Poll::Crashed => {
-                    self.recycling = None;
-                    self.message =
-                        Some(tr!("Une erreur interne a interrompu la suppression.").into());
-                }
+        match take_finished(&mut self.recycling) {
+            Some(Some(report)) => self.recycled(report),
+            Some(None) => {
+                self.message = Some(tr!("Une erreur interne a interrompu la suppression.").into());
             }
+            None => {}
         }
     }
 
@@ -170,6 +158,7 @@ impl DuplicatesView {
 
     fn recycled(&mut self, report: RecycleReport) {
         self.message = Some(recycle_summary(&report));
+        self.refused = Refused::new(report.failed);
         let deleted: HashSet<PathBuf> = report.deleted.into_iter().collect();
         let mut groups = self.groups.take().unwrap_or_default();
         for group in &mut groups {
@@ -199,6 +188,7 @@ impl DuplicatesView {
         }
         if let Some(message) = &self.message {
             ui::notice(ui, color::accent(), message);
+            self.refused.ui(ui);
         }
 
         match &self.groups {
@@ -263,7 +253,7 @@ impl DuplicatesView {
                     });
             },
         );
-        if browse && let Some(root) = rfd::FileDialog::new().pick_folder() {
+        if browse && let Some(root) = ui::pick_folder() {
             self.root = Some(root);
         }
         if search {

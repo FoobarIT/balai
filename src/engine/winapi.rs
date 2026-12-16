@@ -4,9 +4,15 @@ use super::task::Progress;
 use crate::msg;
 use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_TIMEOUT};
+use windows::Wdk::Storage::FileSystem::{
+    FileProcessIdsUsingFileInformation, NtQueryInformationFile,
+};
+use windows::Win32::Foundation::{
+    CloseHandle, FILETIME, HANDLE, HWND, LPARAM, WAIT_TIMEOUT, WPARAM,
+};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
@@ -17,15 +23,17 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, GetDriveTypeW, GetFileInformationByHandle, GetFileVersionInfoSizeW,
-    GetFileVersionInfoW, VerQueryValueW,
+    GetFileVersionInfoW, GetVolumeInformationW, VerQueryValueW,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, PROCESSENTRY32W,
+    Process32FirstW, Process32NextW, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::IO::IO_STATUS_BLOCK;
 use windows::Win32::System::Services::{
     CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
     QueryServiceStatus, SC_MANAGER_CONNECT, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS,
@@ -35,8 +43,9 @@ use windows::Win32::System::TaskScheduler::{
     ITaskFolder, ITaskService, TASK_ENUM_HIDDEN, TaskScheduler,
 };
 use windows::Win32::System::Threading::{
-    GetProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW, WaitForSingleObject,
+    GetProcessId, GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::{
@@ -49,12 +58,17 @@ use windows::Win32::UI::Shell::{
     SHQUERYRBINFO, SHQueryRecycleBinW, SLGP_RAWPATH, ShellExecuteExW, ShellExecuteW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GetIconInfo, HICON, ICONINFO, PrivateExtractIconsW, SW_SHOWNORMAL,
+    DestroyIcon, EnumWindows, GW_OWNER, GetClassNameW, GetIconInfo, GetWindow,
+    GetWindowThreadProcessId, HICON, ICONINFO, IsWindowVisible, PostMessageW, PrivateExtractIconsW,
+    SW_SHOWNORMAL, WM_CLOSE,
 };
-use windows::core::{BSTR, GUID, HSTRING, Interface, PCWSTR, PWSTR, w};
+use windows::core::{BOOL, BSTR, GUID, HSTRING, Interface, PCWSTR, PWSTR, w};
 
 /// Option de lancement : reprendre une désinstallation en administrateur.
 pub const UNINSTALL_OPTION: &str = "--desinstaller";
+
+/// Option de lancement : chercher ce qui bloque un fichier, en administrateur.
+pub const UNBLOCK_OPTION: &str = "--debloquer";
 
 fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
@@ -68,6 +82,26 @@ pub fn file_id(path: &Path) -> Option<(u32, u64)> {
     unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
     let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
     Some((info.dwVolumeSerialNumber, index))
+}
+
+/// Numéro du disque qui contient ce chemin, donné par Windows lors du formatage.
+pub fn volume_serial(path: &Path) -> Option<u32> {
+    let root: PathBuf = path.components().take(2).collect();
+    let root = wide(&root);
+    let mut serial = 0;
+    // SAFETY : `root` se termine par un zéro et vit pendant l'appel.
+    unsafe {
+        GetVolumeInformationW(
+            PCWSTR(root.as_ptr()),
+            None,
+            Some(&mut serial),
+            None,
+            None,
+            None,
+        )
+    }
+    .ok()?;
+    Some(serial)
 }
 
 /// (nombre d'éléments, octets) dans la Corbeille de ce disque.
@@ -365,26 +399,218 @@ pub fn processes() -> Vec<Process> {
 pub fn running_in(folder: &Path) -> Vec<String> {
     let mut found = Vec::new();
     for process in processes() {
-        let mut path = [0u16; 1024];
-        let mut length = path.len() as u32;
-        // SAFETY : `length` donne la taille de `path`, et le handle est fermé une fois.
-        let read = unsafe {
-            let access = PROCESS_QUERY_LIMITED_INFORMATION;
-            let Ok(handle) = OpenProcess(access, false, process.pid) else {
-                continue;
-            };
-            let text = PWSTR(path.as_mut_ptr());
-            let read = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, text, &mut length);
-            let _ = CloseHandle(handle);
-            read
-        };
-        let path = String::from_utf16_lossy(&path[..length as usize]);
-        let inside = read.is_ok() && super::util::is_inside(Path::new(&path), folder);
+        let details = process_details(process.pid);
+        let inside = details.is_some_and(|d| super::util::is_inside(&d.exe, folder));
         if inside && !found.contains(&process.name) {
             found.push(process.name);
         }
     }
     found
+}
+
+pub struct ProcessDetails {
+    pub exe: PathBuf,
+    /// Date de lancement : un numéro de programme peut resservir après sa fermeture.
+    pub started: u64,
+}
+
+/// `None` si le programme est fermé, ou si Windows refuse de répondre.
+pub fn process_details(pid: u32) -> Option<ProcessDetails> {
+    let mut path = [0u16; 1024];
+    let mut length = path.len() as u32;
+    // SAFETY : `length` donne la taille de `path`, et le handle est fermé une fois.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let text = PWSTR(path.as_mut_ptr());
+        let read = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, text, &mut length);
+        // Un programme fermé garde son numéro tant que quelqu'un s'y intéresse.
+        let started = start_time(handle);
+        let _ = CloseHandle(handle);
+        read.ok()?;
+        let path = String::from_utf16_lossy(path.get(..length as usize)?);
+        Some(ProcessDetails {
+            exe: path.into(),
+            started: started?,
+        })
+    }
+}
+
+/// Date de lancement d'un programme encore ouvert.
+///
+/// # Safety
+/// `process` doit être un handle ouvert, avec le droit de lire ses informations.
+unsafe fn start_time(process: HANDLE) -> Option<u64> {
+    let mut times = [FILETIME::default(); 4];
+    let [started, ended, kernel, user] = &mut times;
+    // SAFETY : les quatre dates vivent pendant l'appel.
+    unsafe { GetProcessTimes(process, started, ended, kernel, user) }.ok()?;
+    let value = |t: &FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    (value(ended) == 0).then(|| value(started))
+}
+
+/// Arrête un programme sur-le-champ, si c'est toujours celui lancé à cette date, et
+/// attend qu'il ait tout libéré.
+pub fn stop_process(pid: u32, started: u64) {
+    let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
+    // SAFETY : le même handle sert à vérifier puis à arrêter, et il est fermé une fois.
+    unsafe {
+        let Ok(handle) = OpenProcess(access, false, pid) else {
+            return;
+        };
+        let stopped = start_time(handle) == Some(started) && TerminateProcess(handle, 1).is_ok();
+        if stopped {
+            WaitForSingleObject(handle, 3000);
+        }
+        let _ = CloseHandle(handle);
+    }
+}
+
+/// Programmes lancés depuis ce dossier, ou qui y ont chargé un composant (.dll).
+pub fn loaded_from(folder: &Path) -> Vec<(u32, PathBuf)> {
+    let mut found = Vec::new();
+    for process in processes() {
+        let mut entry = MODULEENTRY32W {
+            dwSize: size_of::<MODULEENTRY32W>() as u32,
+            ..Default::default()
+        };
+        // Le numéro 0 désignerait Balai lui-même.
+        if process.pid == 0 {
+            continue;
+        }
+        // SAFETY : la taille de `entry` est renseignée, et le handle est fermé une fois.
+        unsafe {
+            let kinds = TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32;
+            let Ok(snapshot) = CreateToolhelp32Snapshot(kinds, process.pid) else {
+                // Programme protégé : au moins son propre emplacement.
+                let exe = process_details(process.pid).map(|d| d.exe);
+                found.extend(
+                    exe.filter(|exe| super::util::is_inside(exe, folder))
+                        .map(|exe| (process.pid, exe)),
+                );
+                continue;
+            };
+            let mut next = Module32FirstW(snapshot, &mut entry);
+            while next.is_ok() {
+                let path = &entry.szExePath;
+                let end = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+                let path = PathBuf::from(String::from_utf16_lossy(&path[..end]));
+                if super::util::is_inside(&path, folder) {
+                    found.push((process.pid, path));
+                }
+                next = Module32NextW(snapshot, &mut entry);
+            }
+            let _ = CloseHandle(snapshot);
+        }
+    }
+    found
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FileUse {
+    Free,
+    /// Un programme l'utilise sans permettre qu'on le supprime.
+    Locked,
+    /// Le compte n'a pas le droit de le supprimer.
+    Denied,
+}
+
+/// Ouvre un élément sans gêner personne, et sans suivre les liens. Ne change rien.
+fn open_shared(path: &Path, access: u32) -> std::io::Result<File> {
+    const SHARE_ALL: u32 = 7;
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    std::fs::OpenOptions::new()
+        .access_mode(access)
+        .share_mode(SHARE_ALL)
+        .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+/// Essai rapide : Windows accepterait-il de supprimer cet élément ? Rien n'est supprimé.
+pub fn file_use(path: &Path) -> FileUse {
+    const DELETE: u32 = 0x1_0000;
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    match open_shared(path, DELETE) {
+        Ok(_) => FileUse::Free,
+        Err(error) => match error.raw_os_error() {
+            Some(SHARING_VIOLATION) => FileUse::Locked,
+            Some(ACCESS_DENIED) => FileUse::Denied,
+            _ => FileUse::Free,
+        },
+    }
+}
+
+/// Numéros des programmes qui ont ouvert ce fichier ou ce dossier.
+pub fn file_users(path: &Path) -> Vec<u32> {
+    const READ_ATTRIBUTES: u32 = 0x80;
+    let Ok(file) = open_shared(path, READ_ATTRIBUTES) else {
+        return Vec::new();
+    };
+    // Le nombre de programmes, puis leurs numéros.
+    let mut list = vec![0usize; 1024];
+    let mut status = IO_STATUS_BLOCK::default();
+    // SAFETY : `file` reste ouvert, et la taille annoncée est celle de `list`.
+    let result = unsafe {
+        NtQueryInformationFile(
+            HANDLE(file.as_raw_handle()),
+            &mut status,
+            list.as_mut_ptr().cast(),
+            size_of_val(&list[..]) as u32,
+            FileProcessIdsUsingFileInformation,
+        )
+    };
+    if result.is_err() {
+        return Vec::new();
+    }
+    // Le nombre occupe 32 bits ; le reste de la case n'a pas de sens.
+    let count = list[0] as u32 as usize;
+    list.iter().skip(1).take(count).map(|&p| p as u32).collect()
+}
+
+/// Fenêtres principales d'un programme. `folders` ne garde que les dossiers ouverts par
+/// l'Explorateur, pour ne pas toucher au bureau ni à la barre des tâches.
+pub fn windows_of(pid: u32, folders: bool) -> Vec<isize> {
+    struct Search {
+        pid: u32,
+        folders: bool,
+        found: Vec<isize>,
+    }
+    unsafe extern "system" fn visit(window: HWND, search: LPARAM) -> BOOL {
+        // SAFETY : `search` est l'adresse donnée à EnumWindows, qui nous appelle aussitôt.
+        unsafe {
+            let search = &mut *(search.0 as *mut Search);
+            let mut owner = 0;
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            let main = owner == search.pid
+                && IsWindowVisible(window).as_bool()
+                && GetWindow(window, GW_OWNER).is_err();
+            let mut name = [0u16; 64];
+            if main {
+                let length = GetClassNameW(window, &mut name) as usize;
+                let name = String::from_utf16_lossy(&name[..length.min(64)]);
+                if !search.folders || name == "CabinetWClass" {
+                    search.found.push(window.0 as isize);
+                }
+            }
+        }
+        true.into()
+    }
+    let mut search = Search {
+        pid,
+        folders,
+        found: Vec::new(),
+    };
+    // SAFETY : `search` vit pendant tout l'appel.
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&raw mut search as isize)) };
+    search.found
+}
+
+/// Comme un clic sur la croix de la fenêtre.
+pub fn close_window(window: isize) {
+    let window = HWND(window as *mut _);
+    // SAFETY : sans effet si la fenêtre n'existe plus.
+    let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
 /// Arrête puis retire un service. Réservé à l'administrateur.
@@ -643,6 +869,18 @@ pub fn restart_to_uninstall(id: &str) -> bool {
     restart_with(&format!("{UNINSTALL_OPTION} \"{}\"", id.replace('"', "")))
 }
 
+/// Pareil, en reprenant la recherche de ce qui bloque cet endroit.
+pub fn restart_to_unblock(target: &Path) -> bool {
+    restart_with(&unblock_options(target))
+}
+
+fn unblock_options(target: &Path) -> String {
+    let path = target.display().to_string();
+    // Une barre finale (« E:\ ») annulerait le guillemet qui la suit.
+    let end = if path.ends_with('\\') { "\\" } else { "" };
+    format!("{UNBLOCK_OPTION} \"{path}{end}\"")
+}
+
 fn restart_with(options: &str) -> bool {
     let Ok(exe) = std::env::current_exe() else {
         return false;
@@ -675,6 +913,14 @@ mod tests {
         let exe = std::env::current_exe().unwrap();
         let name = exe.file_name().unwrap().to_string_lossy().into_owned();
         assert!(processes().iter().any(|p| p.name == name));
+    }
+
+    #[test]
+    fn a_whole_drive_survives_the_restart() {
+        let options = unblock_options(Path::new(r"E:\"));
+        assert_eq!(options, r#"--debloquer "E:\\""#);
+        let options = unblock_options(Path::new(r"E:\Mes films"));
+        assert_eq!(options, r#"--debloquer "E:\Mes films""#);
     }
 
     #[test]

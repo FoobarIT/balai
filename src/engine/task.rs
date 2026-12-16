@@ -58,6 +58,18 @@ pub struct Task<T> {
     pub progress: Arc<Progress>,
 }
 
+/// Retire la tâche de sa place si elle est finie, et donne son résultat : `Some(None)`
+/// si elle s'est arrêtée sur une erreur interne.
+pub fn take_finished<T: Send + 'static>(slot: &mut Option<Task<T>>) -> Option<Option<T>> {
+    let result = match slot.as_ref()?.poll() {
+        Poll::Pending => return None,
+        Poll::Done(value) => Some(value),
+        Poll::Crashed => None,
+    };
+    *slot = None;
+    Some(result)
+}
+
 impl<T: Send + 'static> Task<T> {
     /// `wake` est appelé à la fin du travail, pour réveiller l'interface.
     pub fn spawn(

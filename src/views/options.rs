@@ -1,11 +1,11 @@
 //! Réglages du logiciel, retrouvés d'un lancement à l'autre.
 
 use crate::engine::util::open_folder;
-use crate::engine::{leftovers, winapi};
+use crate::engine::{context_menu, leftovers, winapi};
 use crate::lang::{self, Lang};
 use crate::tr;
 use crate::ui::{self, muted, semibold};
-use eframe::egui::{Context, RichText, ScrollArea, ThemePreference, Ui};
+use eframe::egui::{Button, Context, RichText, ScrollArea, ThemePreference, Ui};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Language {
@@ -23,6 +23,12 @@ pub struct Options {
     pub zoom: u32,
     /// Affiche les réglages techniques.
     pub advanced: bool,
+}
+
+/// Analyses passées, vues depuis cette page.
+pub struct History {
+    pub kept: bool,
+    pub forget: bool,
 }
 
 const LANGUAGE_KEY: &str = "langue";
@@ -104,7 +110,8 @@ impl Options {
     }
 
     /// Renvoie `true` si un réglage vient de changer.
-    pub fn ui(&mut self, ui: &mut Ui) -> bool {
+    /// `history` indique s'il y a des analyses passées à oublier, et reçoit la demande.
+    pub fn ui(&mut self, ui: &mut Ui, history: &mut History) -> bool {
         let before = *self;
         ui::title(
             ui,
@@ -145,6 +152,23 @@ impl Options {
             choice(ui, tr!("Mode avancé"), help, &mut self.advanced, &labels);
 
             ui::card(ui, |ui| {
+                heading(ui, tr!("Clic droit de Windows"));
+                ui.label(muted(tr!(
+                    "Ajoute « Supprimer avec Balai » au clic droit sur un fichier ou un dossier. \
+                     Sous Windows 11, il se trouve dans « Afficher plus d'options »."
+                )));
+                ui.add_space(4.0);
+                let installed = context_menu::is_installed();
+                let mut wanted = installed;
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut wanted, false, tr!("Sans"));
+                    ui.selectable_value(&mut wanted, true, tr!("Avec"));
+                });
+                if wanted != installed {
+                    context_menu::set_installed(wanted, tr!("Supprimer avec Balai"));
+                }
+            });
+            ui::card(ui, |ui| {
                 heading(ui, tr!("Sauvegardes"));
                 ui.label(muted(tr!(
                     "Avant de modifier le registre, le logiciel garde une copie de ce qu'il \
@@ -162,6 +186,16 @@ impl Options {
                         ui.label(tr!("Aucune sauvegarde pour l'instant."));
                     }
                 }
+            });
+            ui::card(ui, |ui| {
+                heading(ui, tr!("Analyses passées"));
+                ui.label(muted(tr!(
+                    "Pour montrer ce qui a grossi, le logiciel retient le nom et la taille de \
+                     vos dossiers, sur ce PC uniquement."
+                )));
+                ui.add_space(4.0);
+                let button = Button::new(tr!("Oublier les analyses passées"));
+                history.forget = ui.add_enabled(history.kept, button).clicked();
             });
             ui::card(ui, |ui| {
                 heading(ui, tr!("À propos"));

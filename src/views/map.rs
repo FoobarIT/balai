@@ -768,6 +768,7 @@ mod tests {
             own_size: 0,
             files: 1,
             children,
+            unreadable: false,
         }
     }
 

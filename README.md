@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.1-8298ff" alt="Version 0.1.1">
+  <img src="https://img.shields.io/badge/version-0.2.0-8298ff" alt="Version 0.2.0">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-3742aa" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/language-English%20%7C%20French-763ea6" alt="English and French">
 </p>
@@ -30,8 +30,10 @@ It runs entirely on your PC and sends nothing over the Internet.
 | --- | --- |
 | **Clean up** | Removes temporary files, browser caches, crash reports and game graphics caches, on every internal drive. |
 | **Disk usage** | Shows where the space went, with advice for each place, and lists your biggest files. |
+| **What grew** | Remembers the size of your folders at each scan, then shows what grew or shrank since a previous one. |
 | **Map** | Displays all your drives as a tree of bubbles. Click to go inside. Links between folders are drawn, and broken ones are flagged. |
 | **Duplicate files** | Finds files with strictly identical contents, even across drives. Likely backups are never selected for you. |
+| **Force delete** | Deletes a file or folder that Windows refuses to delete: closes the programs using it, then moves it to the Recycle Bin. Also available by right-clicking in File Explorer. |
 | **Uninstall** | Runs the software's own uninstaller, then looks for what it left behind. Can also do without an uninstaller that is missing or broken. |
 | **Leftover apps** | Finds software that is gone but still listed by Windows. |
 | **Startup apps** | Chooses which apps open with Windows. Reversible at any time. |
@@ -52,7 +54,7 @@ Balai requires 64-bit Windows 10 or 11. Two downloads are available on the [rele
 The program is not code-signed, so Windows SmartScreen may show a warning the first time. You can check your download against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Balai-Setup-0.1.1.exe
+Get-FileHash .\Balai-Setup-0.2.0.exe
 ```
 
 ## Safety
@@ -63,8 +65,11 @@ Get-FileHash .\Balai-Setup-0.1.1.exe
 - Registry entries are saved as `.reg` files in `%LOCALAPPDATA%\Balai\Sauvegardes` before they are removed. Double-click one to restore it. Scheduled tasks are saved as `.xml` files.
 - Symbolic links and junctions are never followed, and online-only OneDrive files are not downloaded.
 - Drivers are reported but never removed.
+- Force delete asks programs to close before stopping any of them, never stops a part of Windows, and refuses to delete Windows itself, a whole drive or your main folders.
 
 There is no general registry cleaner and no "PC booster": the gain is negligible and the risk is real.
+
+To show what grew, Balai keeps the names and sizes of your larger folders in `%LOCALAPPDATA%\Balai\Historique`. This stays on your PC and can be erased from the Settings page.
 
 ## How uninstalling works
 
@@ -80,6 +85,8 @@ Software installed for every account requires administrator rights: Balai restar
 
 - This is an early release. Back up important files before removing software. The steps that require administrator rights have had little testing so far.
 - Microsoft Store apps are not listed.
+- Force delete cannot release a file that Windows itself has loaded. Restart the PC, then try again.
+- On Windows 11, the right-click entry is under "Show more options".
 - Network and USB drives are not included in the overall scan.
 - Folder sizes are the sums of file sizes. `C:\Windows` is overestimated, because it shares files through hard links.
 

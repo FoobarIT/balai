@@ -1,11 +1,12 @@
-use super::Headline;
 use super::map::{self, Detail, MapOptions, Move, Scene, Tint};
+use super::{Headline, Refused};
 use crate::engine::alerts::{self, Alert, Settings};
+use crate::engine::history::{self, Change, Growth, History};
 use crate::engine::places::{self, Action, Place};
 use crate::engine::scan::{self, Link, LinkState, Node, Scan};
-use crate::engine::task::{Poll, Task};
+use crate::engine::task::{Task, take_finished};
 use crate::engine::util::{
-    self, belongs_to_software, count_of, format_age, format_size, is_protected, reveal,
+    self, belongs_to_software, count_of, format_age, format_ago, format_size, is_protected, reveal,
 };
 use crate::engine::winapi::{self, RecycleReport};
 use crate::lang;
@@ -17,6 +18,7 @@ use eframe::egui::{
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
@@ -24,19 +26,38 @@ const GIB: u64 = 1 << 30;
 /// Largeur de la liste des liens, à droite de la carte.
 const LINKS_WIDTH: f32 = 270.0;
 
+const CHANGES_SHOWN: usize = 25;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
     Places,
+    Growth,
     Alerts,
     Folders,
     Files,
 }
 
+/// Une analyse terminée, et son repère pour les prochaines.
+struct Scanned {
+    scan: Scan,
+    taken: u64,
+    saved: bool,
+}
+
 pub struct DiskView {
     drives: Vec<PathBuf>,
-    scanning: Option<Task<Option<Scan>>>,
+    scanning: Option<Task<Option<Scanned>>>,
     recycling: Option<Task<RecycleReport>>,
     scan: Option<Scan>,
+    /// Date de l'analyse affichée, en secondes.
+    taken: u64,
+    /// L'analyse affichée servira de repère la prochaine fois.
+    saved: bool,
+    /// `None` si Windows n'indique pas où ranger les repères.
+    pub history: Option<History>,
+    /// Repères auxquels l'analyse peut être comparée.
+    points: Vec<u64>,
+    growth: Option<Growth>,
     settings: Settings,
     alerts: Vec<Alert>,
     places: Vec<Place>,
@@ -50,6 +71,7 @@ pub struct DiskView {
     selected: HashSet<PathBuf>,
     confirming: bool,
     message: Option<String>,
+    pub refused: Refused,
     /// L'utilisateur veut aller désinstaller des logiciels.
     wants_uninstall: bool,
 }
@@ -61,6 +83,11 @@ impl Default for DiskView {
             scanning: None,
             recycling: None,
             scan: None,
+            taken: 0,
+            saved: true,
+            history: History::open(),
+            points: Vec::new(),
+            growth: None,
             settings: Settings::default(),
             alerts: Vec::new(),
             places: Vec::new(),
@@ -72,6 +99,7 @@ impl Default for DiskView {
             selected: HashSet::new(),
             confirming: false,
             message: None,
+            refused: Refused::default(),
             wants_uninstall: false,
         }
     }
@@ -84,13 +112,18 @@ impl DiskView {
             previous.progress.cancel();
         }
         self.message = None;
+        self.refused = Refused::default();
         let drives = self.drives.clone();
+        let history = self.history.clone();
         self.scanning = Some(ui::spawn(ctx, move |progress| {
-            if root.as_os_str().is_empty() {
+            let scan = if root.as_os_str().is_empty() {
                 scan::scan_all(&drives, progress)
             } else {
                 scan::scan(&root, progress)
-            }
+            }?;
+            let taken = history::seconds(SystemTime::now());
+            let saved = history.is_some_and(|h| h.save(&scan, taken).is_ok());
+            Some(Scanned { scan, taken, saved })
         }));
     }
 
@@ -114,7 +147,9 @@ impl DiskView {
                 system: false,
             }],
         });
+        self.taken = history::seconds(SystemTime::now());
         self.refresh_alerts();
+        self.refresh_growth(None);
     }
 
     #[cfg(test)]
@@ -161,7 +196,16 @@ impl DiskView {
                 lang::text(&biggest.label),
                 format_size(biggest.size)
             ),
-            detail: if files > 0 {
+            detail: if let Some(growth) = self.growth.as_ref().filter(|g| g.total >= GIB as i64)
+                && let Some(first) = growth.grown.first()
+            {
+                tr!(
+                    "{} de plus qu'{}, surtout dans : {}",
+                    format_size(growth.total.unsigned_abs()),
+                    format_ago(growth.since),
+                    place_name(&first.path)
+                )
+            } else if files > 0 {
                 tr!(
                     "Vos plus gros fichiers pèsent {} au total.",
                     format_size(files)
@@ -180,47 +224,65 @@ impl DiskView {
     }
 
     pub fn poll(&mut self) {
-        if let Some(task) = &self.scanning {
-            match task.poll() {
-                Poll::Pending => {}
-                Poll::Done(result) => {
-                    if let Some(scan) = result {
-                        self.scan = Some(scan);
-                        self.location.clear();
-                        self.selected.clear();
-                        self.refresh_alerts();
-                    }
-                    self.scanning = None;
-                }
-                Poll::Crashed => {
-                    self.scanning = None;
-                    self.message = Some(tr!("Une erreur interne a interrompu l'analyse.").into());
-                }
+        match take_finished(&mut self.scanning) {
+            Some(Some(Some(result))) => {
+                self.scan = Some(result.scan);
+                self.taken = result.taken;
+                self.saved = result.saved;
+                self.location.clear();
+                self.selected.clear();
+                self.refresh_alerts();
+                self.refresh_growth(None);
             }
+            Some(None) => {
+                self.message = Some(tr!("Une erreur interne a interrompu l'analyse.").into());
+            }
+            // Rien de fini, ou analyse annulée.
+            None | Some(Some(None)) => {}
         }
-        if let Some(task) = &self.recycling {
-            match task.poll() {
-                Poll::Pending => {}
-                Poll::Done(report) => {
-                    self.recycling = None;
-                    self.recycled(report);
-                }
-                Poll::Crashed => {
-                    self.recycling = None;
-                    self.message =
-                        Some(tr!("Une erreur interne a interrompu la suppression.").into());
-                }
+        match take_finished(&mut self.recycling) {
+            Some(Some(report)) => self.recycled(report),
+            Some(None) => {
+                self.message = Some(tr!("Une erreur interne a interrompu la suppression.").into());
             }
+            None => {}
         }
     }
 
     fn recycled(&mut self, report: RecycleReport) {
         self.message = Some(recycle_summary(&report));
+        self.refused = Refused::new(report.failed);
         self.selected.clear();
         if let Some(scan) = &mut self.scan {
             scan.forget_files(&report.deleted);
         }
         self.refresh_alerts();
+        self.refresh_growth(self.growth.as_ref().map(|g| g.since));
+    }
+
+    /// Compare l'analyse avec ce repère, ou avec le plus utile.
+    fn refresh_growth(&mut self, since: Option<u64>) {
+        let (Some(scan), Some(history)) = (&self.scan, &self.history) else {
+            return;
+        };
+        let (points, advised) = history.choices(scan, self.taken);
+        let since = since.filter(|s| points.contains(s)).or(advised);
+        self.points = points;
+        self.growth = since.map(|since| history.compare(scan, since));
+    }
+
+    pub fn has_history(&self) -> bool {
+        self.history.as_ref().is_some_and(|h| !h.is_empty())
+    }
+
+    /// Oublie les analyses passées.
+    pub fn clear_history(&mut self) {
+        if let Some(history) = &self.history {
+            history.clear();
+        }
+        self.points.clear();
+        self.growth = None;
+        self.saved = false;
     }
 
     fn refresh_alerts(&mut self) {
@@ -255,6 +317,7 @@ impl DiskView {
         }
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.tab, Tab::Places, tr!("Vue d'ensemble"));
+            ui.selectable_value(&mut self.tab, Tab::Growth, tr!("Ce qui a grossi"));
             ui.selectable_value(&mut self.tab, Tab::Files, tr!("Gros fichiers"));
             if self.advanced {
                 let alerts = tr!("Alertes ({})", self.alerts.len());
@@ -266,6 +329,7 @@ impl DiskView {
 
         match self.tab {
             Tab::Places => self.places_tab(ui),
+            Tab::Growth => self.growth_tab(ui),
             Tab::Alerts => self.alerts_tab(ui),
             Tab::Folders => self.folders_tab(ui),
             Tab::Files => self.files_tab(ui),
@@ -287,7 +351,7 @@ impl DiskView {
             if ui
                 .add_enabled(idle, egui::Button::new(tr!("Choisir un autre endroit…")))
                 .clicked()
-                && let Some(root) = rfd::FileDialog::new().pick_folder()
+                && let Some(root) = ui::pick_folder()
             {
                 self.start(&ctx, root);
             }
@@ -329,6 +393,7 @@ impl DiskView {
         }
         if let Some(message) = &self.message {
             ui::notice(ui, color::accent(), message);
+            self.refused.ui(ui);
         }
     }
 
@@ -348,6 +413,54 @@ impl DiskView {
             }
         });
         self.wants_uninstall |= uninstall;
+    }
+
+    fn growth_tab(&mut self, ui: &mut Ui) {
+        let Some(growth) = &self.growth else {
+            let text = if self.saved {
+                tr!(
+                    "C'est la première analyse de cet endroit. Refaites-en une dans quelques \
+                     jours : vous verrez ici ce qui a grossi entre-temps."
+                )
+            } else {
+                tr!("Aucune analyse passée n'a été gardée. Refaites l'analyse pour en garder une.")
+            };
+            ui::notice(ui, color::accent(), text);
+            return;
+        };
+        let mut since = growth.since;
+        ui.horizontal(|ui| {
+            ui.set_min_height(32.0);
+            ui.label(muted(tr!("Comparer avec l'analyse faite")));
+            egui::ComboBox::from_id_salt("growth-since")
+                .selected_text(format_ago(since))
+                .width(150.0)
+                .show_ui(ui, |ui| {
+                    for &point in &self.points {
+                        ui.selectable_value(&mut since, point, format_ago(point));
+                    }
+                });
+        });
+        ui.add_space(4.0);
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            growth_summary(ui, growth);
+            for (title, changes) in [
+                (tr!("Ce qui a grossi"), &growth.grown),
+                (tr!("Ce qui a diminué"), &growth.shrunk),
+            ] {
+                if changes.is_empty() {
+                    continue;
+                }
+                ui.add_space(8.0);
+                ui::section(ui, title);
+                for change in changes.iter().take(CHANGES_SHOWN) {
+                    change_card(ui, change);
+                }
+            }
+        });
+        if since != growth.since {
+            self.refresh_growth(Some(since));
+        }
     }
 
     fn alerts_tab(&mut self, ui: &mut Ui) {
@@ -742,6 +855,107 @@ fn breadcrumb(ui: &mut Ui, scan: &Scan, location: &[String], path: &Path) -> Opt
         }
     });
     go_to
+}
+
+/// Comme `friendly`, mais la Corbeille de Windows porte son vrai nom.
+fn place_name(path: &Path) -> String {
+    let mut parts = path.components();
+    if is_recycle_bin(path) {
+        let drive = parts.next().map(|d| d.as_os_str().to_string_lossy());
+        return tr!("Corbeille du disque {}", drive.unwrap_or_default());
+    }
+    places::friendly(path)
+}
+
+fn is_recycle_bin(path: &Path) -> bool {
+    path.components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case("$recycle.bin"))
+}
+
+fn growth_summary(ui: &mut Ui, growth: &Growth) {
+    let ago = format_ago(growth.since);
+    let size = format_size(growth.total.unsigned_abs());
+    let text = if growth.total.unsigned_abs() < 100 * MIB {
+        tr!("Presque aussi rempli qu'{}", ago)
+    } else if growth.total > 0 {
+        tr!("{} de plus qu'{}", size, ago)
+    } else {
+        tr!("{} de moins qu'{}", size, ago)
+    };
+    ui::card(ui, |ui| {
+        ui.label(RichText::new(text).size(20.0).family(ui::semibold()));
+        ui.label(muted(tr!(
+            "Seuls les changements de plus de 100 Mo sont détaillés."
+        )));
+        if !growth.missing.is_empty() {
+            let names: Vec<_> = growth.missing.iter().map(|p| place_name(p)).collect();
+            ui.label(muted(tr!("Pas analysé ce jour-là : {}", names.join(", "))));
+        }
+    });
+}
+
+fn change_card(ui: &mut Ui, change: &Change) {
+    let grown = change.delta > 0;
+    let (sign, tint) = if grown {
+        ("+", color::warning())
+    } else {
+        ("−", color::success())
+    };
+    let full = place_name(&change.path);
+    let (parent, name) = match full.rsplit_once(" › ") {
+        Some((parent, name)) => (Some(parent), name),
+        None => (None, full.as_str()),
+    };
+    ui::card(ui, |ui| {
+        ui::row(
+            ui,
+            |ui| {
+                let size = format!("{sign} {}", format_size(change.delta.unsigned_abs()));
+                let size = RichText::new(size).size(18.0).family(ui::semibold());
+                ui.label(size.color(tint));
+                let can_open = change.size.is_some() && !is_recycle_bin(&change.path);
+                if can_open && ui.button(tr!("Ouvrir")).clicked() {
+                    util::open_folder(&change.path);
+                }
+            },
+            |ui| {
+                // Le dossier d'abord : c'est la fin d'un long chemin qui compte.
+                let name = RichText::new(name).size(16.0).family(ui::semibold());
+                ui.add(egui::Label::new(name).truncate())
+                    .on_hover_text(change.path.display().to_string());
+            },
+        );
+        if let Some(parent) = parent {
+            let parent = muted(tr!("Dans : {}", parent));
+            ui.add(egui::Label::new(parent).truncate())
+                .on_hover_text(change.path.display().to_string());
+        }
+        let mut detail = match change.size {
+            None => tr!("Ce dossier n'existe plus.").to_owned(),
+            Some(size) => tr!("Pèse maintenant {} en tout.", format_size(size)),
+        };
+        if change.rest {
+            detail = format!("{} {detail}", tr!("Sans compter les autres lignes."));
+        }
+        ui.label(muted(detail));
+        if let Some(file) = &change.recent {
+            let name = file.path.file_name().unwrap_or_default().to_string_lossy();
+            let text = tr!(
+                "Gros fichier récent : {} ({})",
+                name,
+                format_size(file.size)
+            );
+            ui.add(egui::Label::new(text).truncate())
+                .on_hover_text(file.path.display().to_string());
+        }
+        if grown && is_recycle_bin(&change.path) {
+            ui.label(tr!("Vous pouvez la vider depuis la page Nettoyer."));
+        } else if grown && util::is_windows_folder(&change.path) {
+            ui.label(tr!(
+                "Géré par Windows, souvent à cause de ses mises à jour. N'y touchez pas."
+            ));
+        }
+    });
 }
 
 /// Renvoie `true` si l'utilisateur veut désinstaller des logiciels.

@@ -15,6 +15,7 @@ use std::time::SystemTime;
 const BIG_FILES_KEPT: usize = 300;
 const BIG_FILE_MIN: u64 = 10 * 1024 * 1024;
 
+#[derive(Default)]
 pub struct Node {
     pub name: String,
     /// Taille totale, sous-dossiers compris.
@@ -24,6 +25,8 @@ pub struct Node {
     pub files: u64,
     /// Sous-dossiers, du plus gros au plus petit.
     pub children: Vec<Node>,
+    /// Windows a refusé l'accès : la taille est inconnue.
+    pub unreadable: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,6 +99,7 @@ pub fn scan_all(drives: &[PathBuf], progress: &Progress) -> Option<Scan> {
             own_size: 0,
             files: children.iter().map(|c| c.files).sum(),
             children,
+            unreadable: false,
         }
     })
 }
@@ -129,16 +133,14 @@ fn run(root: &Path, progress: &Progress, work: impl FnOnce(&Shared) -> Node) -> 
 fn walk(path: &Path, name: String, shared: &Shared) -> Node {
     let mut node = Node {
         name,
-        size: 0,
-        own_size: 0,
-        files: 0,
-        children: Vec::new(),
+        ..Node::default()
     };
     if shared.progress.cancelled() {
         return node;
     }
     let Ok(entries) = std::fs::read_dir(path) else {
         shared.denied.fetch_add(1, Relaxed);
+        node.unreadable = true;
         return node;
     };
 

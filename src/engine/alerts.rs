@@ -149,6 +149,7 @@ mod tests {
             own_size,
             files: 1,
             children,
+            unreadable: false,
         }
     }
 

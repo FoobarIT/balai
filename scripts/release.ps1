@@ -63,5 +63,6 @@ Compress-Archive -Path $exe, (Join-Path $root 'LICENSE'), (Join-Path $dist 'THIR
 $sums = Get-ChildItem $dist -File | Where-Object Extension -In '.exe', '.zip' | ForEach-Object {
     "$((Get-FileHash $_.FullName).Hash.ToLower())  $($_.Name)"
 }
-[IO.File]::WriteAllLines((Join-Path $dist 'SHA256SUMS.txt'), $sums)
+# Unix line endings: sha256sum rejects the others.
+[IO.File]::WriteAllText((Join-Path $dist 'SHA256SUMS.txt'), ($sums -join "`n") + "`n")
 Get-ChildItem $dist | Select-Object Name, Length

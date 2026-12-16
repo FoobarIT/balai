@@ -1,3 +1,4 @@
+use super::Refused;
 use super::leftovers::{Item, item_card, summary};
 use crate::engine::leftovers::{self, Report};
 use crate::engine::task::{Poll, Task};
@@ -39,6 +40,7 @@ pub struct UninstallView {
     /// Restes du logiciel qui vient d'être désinstallé.
     rest: Option<Item>,
     message: Option<String>,
+    pub refused: Refused,
 }
 
 struct Entry {
@@ -68,6 +70,7 @@ impl Default for UninstallView {
             warned: false,
             rest: None,
             message: None,
+            refused: Refused::default(),
         }
     }
 }
@@ -101,6 +104,7 @@ impl UninstallView {
 
     fn start(&mut self, ctx: &Context, software: Software) {
         self.message = None;
+        self.refused = Refused::default();
         self.rest = None;
         self.stuck = None;
         self.warned = false;
@@ -164,6 +168,7 @@ impl UninstallView {
                 Poll::Pending => {}
                 Poll::Done(report) => {
                     self.message = Some(summary(&report));
+                    self.refused = Refused::new(report.refused);
                     self.job = None;
                     self.refresh(ctx);
                 }
@@ -201,6 +206,7 @@ impl UninstallView {
         );
         if let Some(message) = &self.message {
             ui::notice(ui, color::accent(), message);
+            self.refused.ui(ui);
             ui.add_space(6.0);
         }
         if self.job.is_none() && self.rest.is_none() && self.stuck.is_some() {

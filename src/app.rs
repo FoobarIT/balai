@@ -4,20 +4,22 @@ use crate::engine::winapi;
 use crate::tr;
 use crate::ui::{self, color, icon, semibold};
 use crate::views::Page;
+use crate::views::blocked::BlockedView;
 use crate::views::clean::CleanView;
 use crate::views::disk::DiskView;
 use crate::views::duplicates::DuplicatesView;
 use crate::views::home::{Card, HomeAction, HomeView};
 use crate::views::leftovers::LeftoversView;
 use crate::views::map::MapOptions;
-use crate::views::options::Options;
+use crate::views::options::{History, Options};
 use crate::views::startup::StartupView;
 use crate::views::uninstall::UninstallView;
 use eframe::egui::{
-    self, Align, ColorImage, Context, Frame, Layout, Margin, Panel, RichText, TextureHandle,
-    TextureOptions, Ui, vec2,
+    self, Align, ColorImage, Context, Frame, Layout, Margin, Panel, RichText, ScrollArea,
+    TextureHandle, TextureOptions, Ui, vec2,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::path::PathBuf;
 
 pub struct App {
     /// Chargé au premier affichage.
@@ -30,6 +32,7 @@ pub struct App {
     clean: CleanView,
     disk: DiskView,
     duplicates: DuplicatesView,
+    blocked: BlockedView,
     startup: StartupView,
     uninstall: UninstallView,
     leftovers: LeftoversView,
@@ -47,6 +50,7 @@ impl App {
             clean: CleanView::default(),
             disk: DiskView::default(),
             duplicates: DuplicatesView::default(),
+            blocked: BlockedView::default(),
             startup: StartupView::default(),
             uninstall: UninstallView::default(),
             leftovers: LeftoversView::default(),
@@ -71,6 +75,12 @@ impl App {
         self.open(ctx, Page::Uninstall);
     }
 
+    /// Aide à supprimer ces éléments, sur la page dédiée.
+    pub fn unblock(&mut self, ctx: &Context, targets: Vec<PathBuf>) {
+        self.blocked.open(ctx, targets);
+        self.open(ctx, Page::Blocked);
+    }
+
     fn open(&mut self, ctx: &Context, page: Page) {
         self.page = page;
         match page {
@@ -93,40 +103,45 @@ impl App {
         });
         ui.add_space(14.0);
         let ctx = ui.ctx().clone();
-        for (section, pages) in [
-            ("", &[(Page::Home, icon::HOME, tr!("Accueil"))][..]),
-            (
-                tr!("Espace"),
-                &[
-                    (Page::Clean, icon::CLEAN, tr!("Nettoyer")),
-                    (Page::Disk, icon::DISK, tr!("Espace utilisé")),
-                    (Page::Map, icon::MAP, tr!("Carte")),
-                    (Page::Duplicates, icon::COPIES, tr!("Fichiers en double")),
-                ],
-            ),
-            (
-                tr!("Logiciels"),
-                &[
-                    (Page::Uninstall, icon::UNINSTALL, tr!("Désinstaller")),
-                    (
-                        Page::Leftovers,
-                        icon::LEFTOVERS,
-                        tr!("Logiciels mal désinstallés"),
-                    ),
-                    (Page::Startup, icon::POWER, tr!("Démarrage du PC")),
-                ],
-            ),
-        ] {
-            if !section.is_empty() {
-                ui.add_space(8.0);
-                ui::section(ui, section);
-            }
-            for &(page, icon, label) in pages {
-                if ui::nav_button(ui, self.page == page, icon, label).clicked() {
-                    self.open(&ctx, page);
+        // Le menu défile si la fenêtre est trop basse ; Options reste visible en bas.
+        let space = ui.available_height() - 52.0;
+        ScrollArea::vertical().max_height(space).show(ui, |ui| {
+            for (section, pages) in [
+                ("", &[(Page::Home, icon::HOME, tr!("Accueil"))][..]),
+                (
+                    tr!("Espace"),
+                    &[
+                        (Page::Clean, icon::CLEAN, tr!("Nettoyer")),
+                        (Page::Disk, icon::DISK, tr!("Espace utilisé")),
+                        (Page::Map, icon::MAP, tr!("Carte")),
+                        (Page::Duplicates, icon::COPIES, tr!("Fichiers en double")),
+                        (Page::Blocked, icon::LOCKED, tr!("Forcer une suppression")),
+                    ],
+                ),
+                (
+                    tr!("Logiciels"),
+                    &[
+                        (Page::Uninstall, icon::UNINSTALL, tr!("Désinstaller")),
+                        (
+                            Page::Leftovers,
+                            icon::LEFTOVERS,
+                            tr!("Logiciels mal désinstallés"),
+                        ),
+                        (Page::Startup, icon::POWER, tr!("Démarrage du PC")),
+                    ],
+                ),
+            ] {
+                if !section.is_empty() {
+                    ui.add_space(8.0);
+                    ui::section(ui, section);
+                }
+                for &(page, icon, label) in pages {
+                    if ui::nav_button(ui, self.page == page, icon, label).clicked() {
+                        self.open(&ctx, page);
+                    }
                 }
             }
-        }
+        });
         ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
             let selected = self.page == Page::Options;
             if ui::nav_button(ui, selected, icon::OPTIONS, tr!("Options")).clicked() {
@@ -216,10 +231,23 @@ impl App {
         self.clean.poll(&ctx);
         self.disk.poll();
         self.duplicates.poll();
+        self.blocked.poll(&ctx);
         self.leftovers.poll(&ctx);
         self.uninstall.poll(&ctx);
         if self.disk.take_uninstall_request() {
             self.open(&ctx, Page::Uninstall);
+        }
+
+        for refused in [
+            self.disk.refused.take(),
+            self.duplicates.refused.take(),
+            self.uninstall.refused.take(),
+            self.leftovers.refused.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.unblock(&ctx, refused);
         }
 
         egui::CentralPanel::default()
@@ -238,12 +266,20 @@ impl App {
                 Page::Disk => self.disk.ui(ui),
                 Page::Map => self.disk.map_ui(ui),
                 Page::Duplicates => self.duplicates.ui(ui),
+                Page::Blocked => self.blocked.ui(ui),
                 Page::Startup => self.startup.ui(ui),
                 Page::Uninstall => self.uninstall.ui(ui),
                 Page::Leftovers => self.leftovers.ui(ui),
                 Page::Options => {
-                    if self.options.ui(ui) {
+                    let mut history = History {
+                        kept: self.disk.has_history(),
+                        forget: false,
+                    };
+                    if self.options.ui(ui, &mut history) {
                         self.apply_options(&ctx);
+                    }
+                    if history.forget {
+                        self.disk.clear_history();
                     }
                 }
             });
@@ -404,6 +440,92 @@ mod tests {
     }
 
     #[test]
+    fn a_blocking_program_is_shown_then_stopped() {
+        use crate::engine::blocked::testing::Busy;
+        let dir = TempDir::new();
+        let mut busy = Busy::in_folder(&dir);
+        let mut harness = open_app();
+        click(&mut harness, "Forcer une suppression");
+        capture(&mut harness, "bloque-vide");
+        let ctx = harness.ctx.clone();
+        let tool = dir.0.join("Outil");
+        harness.state_mut().unblock(&ctx, vec![tool.clone()]);
+        wait_for(&mut harness, "Utilisé par");
+        assert!(harness.query_by_label_contains("occupe.exe").is_some());
+        capture(&mut harness, "bloque");
+
+        // Rien ne s'arrête sans confirmation.
+        click(&mut harness, "Forcer l'arrêt");
+        capture(&mut harness, "bloque-confirmation");
+        click(&mut harness, "Annuler");
+        assert!(busy.0.try_wait().unwrap().is_none());
+        click(&mut harness, "Forcer l'arrêt");
+        let buttons = harness.get_all_by_label("Forcer l'arrêt");
+        buttons.last().unwrap().click();
+        wait_for(&mut harness, "Plus rien ne l'utilise");
+        assert!(busy.0.try_wait().unwrap().is_some());
+        assert!(tool.exists(), "rien n'est supprimé sans accord");
+        capture(&mut harness, "bloque-libre");
+        click(&mut harness, "Supprimer");
+        capture(&mut harness, "bloque-suppression");
+        harness.get_by_label("Mettre à la Corbeille").click();
+        wait_for(&mut harness, "est dans la Corbeille");
+        assert!(!tool.exists());
+        capture(&mut harness, "bloque-fini");
+
+        // Les endroits importants ne proposent pas de bouton.
+        let home = std::env::home_dir().unwrap().join(r"AppData\Local\..");
+        let file = dir.file("x.txt", b"x");
+        harness.state_mut().unblock(&ctx, vec![file, home]);
+        wait_for(&mut harness, "Plus rien ne l'utilise");
+        click(&mut harness, "Vérifier à nouveau");
+        wait_for(&mut harness, "Plus rien ne l'utilise");
+        assert!(is_shown(&harness, "Supprimer"));
+        wait_for(&mut harness, "Passer au suivant");
+        click(&mut harness, "Passer au suivant");
+        wait_for(&mut harness, "Windows en a besoin");
+        assert!(!is_shown(&harness, "Supprimer"));
+    }
+
+    #[test]
+    fn growth_is_shown_after_a_second_analysis() {
+        use crate::engine::history;
+        let (dir, saved) = (sample_folder(), TempDir::new());
+        let mut harness = open_app();
+        let ctx = harness.ctx.clone();
+        let folder = saved.0.join("Historique");
+        harness.state_mut().disk.history = Some(history::History::in_folder(folder.clone()));
+        click(&mut harness, "Espace utilisé");
+        harness.state_mut().disk.start(&ctx, dir.0.clone());
+        wait_for(&mut harness, "Ce qui a grossi");
+        click(&mut harness, "Ce qui a grossi");
+        wait_for(&mut harness, "C'est la première analyse");
+
+        // Vieillit le repère de trois jours.
+        let point = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap();
+        let name = point.file_name().into_string().unwrap();
+        let (key, time) = name.trim_end_matches(".txt").split_once('-').unwrap();
+        let time = time.parse::<u64>().unwrap() - 3 * 86_400;
+        std::fs::rename(point.path(), folder.join(format!("{key}-{time}.txt"))).unwrap();
+
+        dir.file("Vidéos/Mariage/mariage.mkv", &vec![1; 150 << 20]);
+        std::fs::remove_dir_all(dir.0.join(r"Vidéos\Vacances")).unwrap();
+        harness.state_mut().disk.start(&ctx, dir.0.clone());
+        wait_for(&mut harness, "qu'il y a 3 jours");
+        assert!(harness.query_by_label_contains("mariage.mkv").is_some());
+        assert!(harness.query_by_label_contains("n'existe plus").is_some());
+        capture(&mut harness, "grossi");
+
+        click(&mut harness, "Options");
+        harness
+            .get_by_label("Oublier les analyses passées")
+            .scroll_to_me();
+        harness.run_steps(8);
+        click(&mut harness, "Oublier les analyses passées");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    }
+
+    #[test]
     fn simple_mode_never_offers_software_files() {
         // Sous AppData (dossier temporaire) : tout appartient à des logiciels.
         let dir = sample_folder();
@@ -467,6 +589,7 @@ mod tests {
             "Nettoyer",
             "Espace utilisé",
             "Fichiers en double",
+            "Forcer une suppression",
             "Démarrage du PC",
             "Options",
             "Accueil",
@@ -707,6 +830,7 @@ mod tests {
                 own_size: 0,
                 files: gib * 1731,
                 children,
+                unreadable: false,
             }
         }
         let drive = |name: &str, folders: &[(&str, u64)]| {

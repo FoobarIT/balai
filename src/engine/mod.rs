@@ -1,9 +1,12 @@
 //! Logique métier, indépendante de l'interface.
 
 pub mod alerts;
+pub mod blocked;
 pub mod cleaner;
+pub mod context_menu;
 pub mod deep;
 pub mod duplicates;
+pub mod history;
 pub mod leftovers;
 pub mod places;
 pub mod scan;

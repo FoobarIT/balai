@@ -7,6 +7,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Espace utilisé", "Disk usage"),
     ("Carte", "Map"),
     ("Fichiers en double", "Duplicate files"),
+    ("Forcer une suppression", "Force delete"),
     ("Logiciels", "Apps"),
     ("Désinstaller", "Uninstall"),
     ("Logiciels mal désinstallés", "Leftover apps"),
@@ -69,6 +70,11 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Historique Git : contient vos versions, ne pas supprimer.",
         "Git history: holds your versions, do not delete.",
     ),
+    (
+        "Recherche du logiciel responsable",
+        "Looking for the app responsible",
+    ),
+    ("Fermeture des logiciels", "Closing apps"),
     (
         "Fichiers temporaires d'Internet",
         "Temporary Internet files",
@@ -184,6 +190,25 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("{} jours", "{} days"),
     ("{} mois", "{} months"),
     ("{} ans", "{} years"),
+    ("il y a {} min", "{} min ago"),
+    ("il y a {} h", "{} h ago"),
+    ("il y a {}", "{} ago"),
+    (
+        "Un disque entier ne se supprime pas.",
+        "A whole drive cannot be deleted.",
+    ),
+    (
+        "Balai se trouve à cet endroit.",
+        "Balai itself is stored there.",
+    ),
+    (
+        "Windows en a besoin : Balai ne le supprime pas.",
+        "Windows needs it: Balai will not delete it.",
+    ),
+    (
+        "C'est le dossier personnel d'un utilisateur de ce PC.",
+        "This is the personal folder of a user of this PC.",
+    ),
     ("Envoi à la Corbeille", "Moving to the Recycle Bin"),
     ("Bureau", "Desktop"),
     ("Documents", "Documents"),
@@ -198,6 +223,120 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Fichier nécessaire à Windows ou à un logiciel",
         "File needed by Windows or by an app",
     ),
+    (
+        "Une erreur interne a interrompu la recherche.",
+        "An internal error interrupted the search.",
+    ),
+    (
+        "Windows n'a pas laissé arrêter « {} ». Il faut peut-être des droits d'administrateur.",
+        "Windows did not let \"{}\" be stopped. Administrator rights may be needed.",
+    ),
+    (
+        "Windows refuse toujours. Redémarrez le PC, puis réessayez ici avant d'ouvrir autre chose.",
+        "Windows still refuses. Restart the PC, then try again here before opening anything else.",
+    ),
+    (
+        "C'est fait ! « {} » est dans la Corbeille.",
+        "Done! \"{}\" is in the Recycle Bin.",
+    ),
+    (
+        "C'est fait ! « {} » est supprimé.",
+        "Done! \"{}\" is deleted.",
+    ),
+    (
+        "Pas encore supprimé : il reste un logiciel ouvert. Fermez-le, ou forcez son arrêt ci-dessous.",
+        "Not deleted yet: an app is still open. Close it, or force it to stop below.",
+    ),
+    (
+        "Windows refuse de supprimer un fichier ou un dossier ? Balai ferme ce qui le bloque, puis le supprime.",
+        "Windows won't delete a file or folder? Balai closes whatever is blocking it, then deletes it.",
+    ),
+    ("À traiter ensuite : {}", "Up next: {}"),
+    ("Passer au suivant", "Skip to the next one"),
+    ("Utilisé par : {}", "Used by: {}"),
+    ("Relancer en administrateur", "Restart as administrator"),
+    (
+        "« {} » ira dans la Corbeille de Windows : vous pourrez le récupérer en cas d'erreur.",
+        "\"{}\" will go to the Recycle Bin, so you can get it back if you change your mind.",
+    ),
+    (
+        "« {} » n'est pas sur un disque interne : il peut être supprimé définitivement, sans passer par la Corbeille.",
+        "\"{}\" is not on an internal drive: it may be deleted for good, without going to the Recycle Bin.",
+    ),
+    (
+        "\n\nAvant, Balai demandera à ces logiciels de se fermer : {}. Enregistrez votre travail.",
+        "\n\nBalai will first ask these apps to close: {}. Save your work.",
+    ),
+    (
+        "\n\nSi ce logiciel est encore installé, passez plutôt par la page Désinstaller.",
+        "\n\nIf this app is still installed, use the Uninstall page instead.",
+    ),
+    ("Supprimer « {} » ?", "Delete \"{}\"?"),
+    ("Mettre à la Corbeille", "Move to the Recycle Bin"),
+    ("Supprimer", "Delete"),
+    (
+        "« {} » sera arrêté tout de suite. Tout ce qui n'y est pas enregistré sera perdu.",
+        "\"{}\" will be stopped right away. Anything not saved in it will be lost.",
+    ),
+    (
+        "\n\nLa suppression reprendra ensuite.",
+        "\n\nThe deletion will then resume.",
+    ),
+    ("Forcer l'arrêt ?", "Force it to stop?"),
+    ("Forcer l'arrêt", "Force stop"),
+    ("Choisir un fichier…", "Choose a file…"),
+    ("Choisir un dossier…", "Choose a folder…"),
+    ("Vérifier à nouveau", "Check again"),
+    ("Lâchez-le ici.", "Drop it here."),
+    (
+        "Vous pouvez aussi glisser un fichier ou un dossier dans cette fenêtre.",
+        "You can also drag a file or folder into this window.",
+    ),
+    (
+        "Cet élément n'existe plus, ou Windows en refuse l'accès.",
+        "This item no longer exists, or Windows denies access to it.",
+    ),
+    ("Dans : {}", "In: {}"),
+    (
+        "Plus rien ne l'utilise : vous pouvez le supprimer.",
+        "Nothing is using it: you can delete it.",
+    ),
+    (
+        "Votre compte n'a pas le droit de modifier une partie du contenu ({}) : Windows peut demander l'accord d'un administrateur.",
+        "Your account is not allowed to change some of the contents ({}): Windows may ask for an administrator's approval.",
+    ),
+    (
+        "Ce dossier contient beaucoup de fichiers : la vérification a été rapide.",
+        "This folder holds many files, so the check was quick.",
+    ),
+    ("Fermer ses fenêtres", "Close its windows"),
+    ("Fermer", "Close"),
+    (
+        "Toujours ouvert : il attend peut-être votre réponse, par exemple pour enregistrer.",
+        "Still open: it may be waiting for your answer, for example to save.",
+    ),
+    (
+        "Il travaille sans fenêtre. Regardez s'il a une icône près de l'horloge.",
+        "It runs without a window. See if it has an icon near the clock.",
+    ),
+    (
+        "C'est lui qui affiche vos dossiers.",
+        "This is what displays your folders.",
+    ),
+    (
+        "Il fait partie de Windows : Balai ne l'arrête pas de force. Si besoin, redémarrez le PC.",
+        "It is part of Windows: Balai does not force it to stop. If needed, restart the PC.",
+    ),
+    (
+        "Il faut des droits d'administrateur pour en savoir plus.",
+        "Administrator rights are needed to know more.",
+    ),
+    (
+        "C'est ce logiciel. Attendez la fin de la recherche en cours, puis vérifiez à nouveau.",
+        "This is the app you are using. Wait for the current search to end, then check again.",
+    ),
+    ("Utilise : {}", "Using: {}"),
+    ("et {}", "and {}"),
     ("{} de fichiers inutiles", "{} of unneeded files"),
     ("Aucun fichier inutile", "No unneeded files"),
     (
@@ -219,7 +358,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Nettoyer ({})", "Clean up ({})"),
     ("Rechercher à nouveau", "Search again"),
-    ("Relancer en administrateur", "Restart as administrator"),
     (
         "Nécessaire pour les catégories réservées à l'administrateur",
         "Needed for the categories reserved for administrators",
@@ -250,6 +388,10 @@ pub const TEXTS: &[(&str, &str)] = &[
         "“{}” takes up the most space: {}",
     ),
     (
+        "{} de plus qu'{}, surtout dans : {}",
+        "{} more than {}, mostly in: {}",
+    ),
+    (
         "Vos plus gros fichiers pèsent {} au total.",
         "Your biggest files add up to {}.",
     ),
@@ -274,12 +416,26 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Not counted, because it cannot be read without administrator rights: {}.",
     ),
     ("Vue d'ensemble", "Overview"),
+    ("Ce qui a grossi", "What grew"),
     ("Gros fichiers", "Big files"),
     ("Alertes ({})", "Alerts ({})"),
     ("Dossiers", "Folders"),
     ("Analyser tous mes disques", "Scan all my drives"),
     ("Choisir un autre endroit…", "Choose another place…"),
     ("Refaire l'analyse", "Scan again"),
+    (
+        "C'est la première analyse de cet endroit. Refaites-en une dans quelques jours : vous verrez ici ce qui a grossi entre-temps.",
+        "This is the first scan of this place. Scan again in a few days: you will see here what grew in the meantime.",
+    ),
+    (
+        "Aucune analyse passée n'a été gardée. Refaites l'analyse pour en garder une.",
+        "No past scan was kept. Scan again to keep one.",
+    ),
+    (
+        "Comparer avec l'analyse faite",
+        "Compare with the scan from",
+    ),
+    ("Ce qui a diminué", "What shrank"),
     (
         "Signaler un dossier qui pèse au moins",
         "Report a folder that weighs at least",
@@ -312,7 +468,6 @@ pub const TEXTS: &[(&str, &str)] = &[
         "{} ({}) to throw away. If you make a mistake, you can get them back from the Windows Recycle Bin.",
     ),
     ("Mettre à la Corbeille ?", "Move to the Recycle Bin?"),
-    ("Mettre à la Corbeille", "Move to the Recycle Bin"),
     ("Détail", "Detail"),
     ("Simple", "Simple"),
     ("Normal", "Normal"),
@@ -354,6 +509,30 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Où il mène", "Where it leads"),
     ("Ouvrir", "Open"),
+    ("Corbeille du disque {}", "Recycle Bin of drive {}"),
+    ("Presque aussi rempli qu'{}", "About as full as {}"),
+    ("{} de plus qu'{}", "{} more than {}"),
+    ("{} de moins qu'{}", "{} less than {}"),
+    (
+        "Seuls les changements de plus de 100 Mo sont détaillés.",
+        "Only changes over 100 MB are listed.",
+    ),
+    ("Pas analysé ce jour-là : {}", "Not scanned that day: {}"),
+    ("Ce dossier n'existe plus.", "This folder no longer exists."),
+    ("Pèse maintenant {} en tout.", "Now {} in total."),
+    (
+        "Sans compter les autres lignes.",
+        "Not counting the other lines.",
+    ),
+    ("Gros fichier récent : {} ({})", "Recent big file: {} ({})"),
+    (
+        "Vous pouvez la vider depuis la page Nettoyer.",
+        "You can empty it from the Clean up page.",
+    ),
+    (
+        "Géré par Windows, souvent à cause de ses mises à jour. N'y touchez pas.",
+        "Managed by Windows, often because of its updates. Leave it alone.",
+    ),
     ("Désinstaller des logiciels", "Uninstall apps"),
     ("bien plus gros que le reste", "much bigger than the rest"),
     ("Surtout dans : {} ({})", "Mostly in: {} ({})"),
@@ -377,10 +556,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     (
         "Les mêmes fichiers, enregistrés plusieurs fois.",
         "The same files, saved several times.",
-    ),
-    (
-        "Une erreur interne a interrompu la recherche.",
-        "An internal error interrupted the search.",
     ),
     (
         "Les mêmes photos, vidéos ou documents, enregistrés plusieurs fois.",
@@ -593,6 +768,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Copier le chemin", "Copy the path"),
     ("Autres", "Others"),
     ("Fichiers", "Files"),
+    ("Forcer la suppression", "Force delete"),
     (
         "Vos choix sont gardés pour la prochaine fois.",
         "Your choices are kept for next time.",
@@ -612,12 +788,26 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Désactivé", "Off"),
     ("Activé", "On"),
     ("Mode avancé", "Advanced mode"),
+    ("Clic droit de Windows", "Windows right-click menu"),
+    (
+        "Ajoute « Supprimer avec Balai » au clic droit sur un fichier ou un dossier. Sous Windows 11, il se trouve dans « Afficher plus d'options ».",
+        "Adds \"Delete with Balai\" when you right-click a file or folder. On Windows 11, it is under \"Show more options\".",
+    ),
+    ("Sans", "Off"),
+    ("Avec", "On"),
+    ("Supprimer avec Balai", "Delete with Balai"),
     ("Sauvegardes", "Backups"),
     (
         "Avant de modifier le registre, le logiciel garde une copie de ce qu'il retire. Double-cliquez sur une sauvegarde pour tout remettre.",
         "Before changing the registry, the app keeps a copy of what it removes. Double-click a backup to put everything back.",
     ),
     ("Aucune sauvegarde pour l'instant.", "No backup yet."),
+    ("Analyses passées", "Past scans"),
+    (
+        "Pour montrer ce qui a grossi, le logiciel retient le nom et la taille de vos dossiers, sur ce PC uniquement.",
+        "To show what grew, the app remembers the names and sizes of your folders, on this PC only.",
+    ),
+    ("Oublier les analyses passées", "Forget past scans"),
     ("À propos", "About"),
     ("Balai, version {}", "Balai, version {}"),
     (

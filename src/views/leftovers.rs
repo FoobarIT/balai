@@ -1,4 +1,4 @@
-use super::Headline;
+use super::{Headline, Refused};
 use crate::engine::leftovers::{self, Kind, Leftover, Proof, Related, Report};
 use crate::engine::places;
 use crate::engine::task::{Poll, Task};
@@ -14,6 +14,7 @@ pub struct LeftoversView {
     job: Option<Job>,
     confirming: bool,
     message: Option<String>,
+    pub refused: Refused,
     admin: bool,
 }
 
@@ -42,6 +43,7 @@ impl Default for LeftoversView {
             job: None,
             confirming: false,
             message: None,
+            refused: Refused::default(),
             admin: winapi::is_admin(),
         }
     }
@@ -103,6 +105,7 @@ impl LeftoversView {
                 Poll::Pending => {}
                 Poll::Done(report) => {
                     self.message = Some(summary(&report));
+                    self.refused = Refused::new(report.refused);
                     self.job = None;
                     self.search(ctx);
                 }
@@ -194,6 +197,7 @@ impl LeftoversView {
         }
         if let Some(message) = &self.message {
             ui::notice(ui, color::accent(), message);
+            self.refused.ui(ui);
         }
         let admin = self.admin;
         let locked = |item: &Item| !admin && item.leftover.needs_admin();

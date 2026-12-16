@@ -19,6 +19,8 @@ fn main() -> eframe::Result {
         .build_global()
         .expect("création des threads de travail");
 
+    engine::util::leave_folder();
+
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
         .expect("icône intégrée au programme");
     let options = eframe::NativeOptions {
@@ -33,12 +35,14 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             let mut app = app::App::new(&cc.egui_ctx, cc.storage);
-            // Relancé en administrateur pour reprendre une désinstallation.
+            // Relancé en administrateur pour reprendre une désinstallation ou une recherche.
             let mut options = std::env::args().skip(1);
-            if options.next().as_deref() == Some(engine::winapi::UNINSTALL_OPTION)
-                && let Some(id) = options.next()
-            {
-                app.resume_uninstall(&cc.egui_ctx, id);
+            if let (Some(option), Some(value)) = (options.next(), options.next()) {
+                match option.as_str() {
+                    engine::winapi::UNINSTALL_OPTION => app.resume_uninstall(&cc.egui_ctx, value),
+                    engine::winapi::UNBLOCK_OPTION => app.unblock(&cc.egui_ctx, vec![value.into()]),
+                    _ => {}
+                }
             }
             Ok(Box::new(app))
         }),

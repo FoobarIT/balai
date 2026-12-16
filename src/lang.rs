@@ -83,6 +83,7 @@ pub fn english_noun(noun: &str) -> (&str, &str) {
         "fichier" => ("file", "files"),
         "dossier" => ("folder", "folders"),
         "lien" => ("link", "links"),
+        "autre" => ("other", "others"),
         "copie" => ("copy", "copies"),
         "logiciel" => ("app", "apps"),
         "composant" => ("component", "components"),

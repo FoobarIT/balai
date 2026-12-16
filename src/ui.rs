@@ -2,14 +2,14 @@
 
 use crate::engine::places;
 use crate::engine::task::{Progress, Task};
-use crate::engine::util::{count_of, env_path, format_size, reveal};
+use crate::engine::util::{count_of, env_path, format_size, leave_folder, reveal};
 use crate::{lang, tr};
 use eframe::egui::{
     self, Align, Align2, Button, Color32, Context, CornerRadius, FontData, FontDefinitions,
     FontFamily, FontId, Frame, Id, Label, Layout, Response, RichText, Sense, Stroke, TextStyle,
     Theme, Ui, vec2,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
@@ -123,6 +123,7 @@ pub mod icon {
     pub const LEFTOVERS: char = '\u{ea86}';
     pub const SEARCH: char = '\u{e721}';
     pub const OPTIONS: char = '\u{e713}';
+    pub const LOCKED: char = '\u{e72e}';
     pub const DONE: char = '\u{e73e}';
 }
 
@@ -245,6 +246,19 @@ pub fn spawn<T: Send + 'static>(
 ) -> Task<T> {
     let ctx = ctx.clone();
     Task::spawn(move || ctx.request_repaint(), work)
+}
+
+/// Fait choisir un dossier à l'utilisateur.
+pub fn pick_folder() -> Option<PathBuf> {
+    let chosen = rfd::FileDialog::new().pick_folder();
+    leave_folder();
+    chosen
+}
+
+pub fn pick_file() -> Option<PathBuf> {
+    let chosen = rfd::FileDialog::new().pick_file();
+    leave_folder();
+    chosen
 }
 
 pub fn title(ui: &mut Ui, title: &str, subtitle: &str) {

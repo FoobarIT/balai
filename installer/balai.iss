@@ -36,8 +36,17 @@ Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 en.DeleteBackups=Balai kept backups of the registry entries it removed. Delete them too?%n%nChoose No if you might want to restore something later.
 fr.DeleteBackups=Balai a gardé des sauvegardes des lignes du registre qu'il a retirées. Les supprimer aussi ?%n%nChoisissez Non si vous pourriez vouloir remettre quelque chose plus tard.
 
+en.ContextMenuGroup=Right-click menu:
+fr.ContextMenuGroup=Clic droit :
+en.ContextMenuTask=Add "Delete with Balai" for files and folders that Windows refuses to delete
+fr.ContextMenuTask=Ajouter « Supprimer avec Balai », pour ce que Windows refuse de supprimer
+en.ContextMenuLabel=Delete with Balai
+fr.ContextMenuLabel=Supprimer avec Balai
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+Name: "contextmenu"; Description: "{cm:ContextMenuTask}"; GroupDescription: "{cm:ContextMenuGroup}"
 
 [Files]
 Source: "..\target\release\balai.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -48,12 +57,25 @@ Source: "..\dist\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversio
 Name: "{autoprograms}\Balai"; Filename: "{app}\balai.exe"
 Name: "{autodesktop}\Balai"; Filename: "{app}\balai.exe"; Tasks: desktopicon
 
+; Les memes cles que src\engine\context_menu.rs.
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\*\shell\Balai"; ValueType: string; ValueData: "{cm:ContextMenuLabel}"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\Balai"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\balai.exe"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\Balai"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\Balai\command"; ValueType: string; ValueData: """{app}\balai.exe"" --debloquer ""%1"""; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Balai"; ValueType: string; ValueData: "{cm:ContextMenuLabel}"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Balai"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\balai.exe"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Balai"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Balai\command"; ValueType: string; ValueData: """{app}\balai.exe"" --debloquer ""%1"""; Tasks: contextmenu
+
 [Run]
 Filename: "{app}\balai.exe"; Description: "{cm:LaunchProgram,Balai}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; Reglages et position de la fenetre.
 Type: filesandordirs; Name: "{userappdata}\Balai"
+; Taille des dossiers aux analyses passees.
+Type: filesandordirs; Name: "{localappdata}\Balai\Historique"
 
 [Code]
 procedure CurUninstallStepChanged(Step: TUninstallStep);
@@ -62,6 +84,9 @@ var
 begin
   if Step <> usPostUninstall then
     Exit;
+  // Le clic droit a pu etre ajoute depuis les options du logiciel.
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\*\shell\Balai');
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\Directory\shell\Balai');
   Backups := ExpandConstant('{localappdata}\Balai\Sauvegardes');
   // En mode silencieux, les sauvegardes sont toujours gardees.
   if DirExists(Backups) then
