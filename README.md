@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.3.0-8298ff" alt="Version 0.3.0">
+  <img src="https://img.shields.io/badge/version-0.3.1-8298ff" alt="Version 0.3.1">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-3742aa" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/language-English%20%7C%20French-763ea6" alt="English and French">
 </p>
@@ -22,7 +22,7 @@
 
 Balai is a maintenance tool for everyday Windows users. It shows what fills your drives, removes what is no longer needed, and cleans up after software that uninstalls badly. It explains what it does in plain language, and asks before deleting anything.
 
-It runs entirely on your PC and sends nothing over the Internet.
+It runs entirely on your PC. It goes online only when you click "Check for updates", to ask GitHub for the latest version number, and it sends nothing about you or your files.
 
 ## Features
 
@@ -33,7 +33,7 @@ It runs entirely on your PC and sends nothing over the Internet.
 | **What grew** | Remembers the size of your folders at each scan, then shows what grew or shrank since a previous one. |
 | **Map** | Displays all your drives as a tree of bubbles. Click to go inside. Links between folders are drawn, and broken ones are flagged. |
 | **Drive health** | Shows the brand, model, serial number, type and size of each drive, with its temperature, wear and time powered on. Warns you when a drive reports that it may fail. |
-| **Duplicate files** | Finds files with strictly identical contents, even across drives. Likely backups are never selected for you. |
+| **Duplicate files** | Finds files with strictly identical contents, even across drives. Likely backups are never selected for you, and files that several sound packs, projects or games each need are set aside. |
 | **Force delete** | Deletes a file or folder that Windows refuses to delete: closes the programs using it, then moves it to the Recycle Bin. Also available by right-clicking in File Explorer. |
 | **Uninstall** | Runs the software's own uninstaller, then looks for what it left behind. Can also do without an uninstaller that is missing or broken. Microsoft Store apps are included. |
 | **Leftover apps** | Finds software that is gone but still listed by Windows. This is a tab of the Uninstall page. |
@@ -57,7 +57,7 @@ Balai requires 64-bit Windows 10 or 11. Two downloads are available on the [rele
 The program is not code-signed, so Windows SmartScreen may show a warning the first time. You can check your download against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Balai-Setup-0.3.0.exe
+Get-FileHash .\Balai-Setup-0.3.1.exe
 ```
 
 ## Safety
@@ -91,6 +91,7 @@ Software installed for every account requires administrator rights: Balai restar
 - This is an early release. Back up important files before removing software. The steps that require administrator rights have had little testing so far.
 - Removing Microsoft Store apps is new and has had little testing. The Microsoft Store itself and the parts other apps rely on are not offered.
 - Drive health relies on what the drive reports. Many USB sticks and external drives report nothing, and a healthy drive can still fail without warning.
+- Balai cannot know for sure whether a duplicate is useful. It sets aside files that look needed in several places, so a real duplicate in an unusual format may be among them.
 - Force delete cannot release a file that Windows itself has loaded. Restart the PC, then try again.
 - On Windows 11, the right-click entry is under "Show more options".
 - Network and USB drives are not included in the overall scan.

@@ -1,19 +1,46 @@
 //! Recherche de fichiers strictement identiques.
 //!
-//! Trois filtres, du moins cher au plus cher : même taille, même début de
-//! fichier, puis même empreinte BLAKE3 du contenu complet.
+//! Quatre filtres, du moins cher au plus cher : même taille, même début de
+//! fichier, mêmes extraits pour les gros, puis même empreinte BLAKE3 du contenu complet.
+//!
+//! Un SSD lit plusieurs fichiers à la fois ; un disque à plateaux, un seul, sinon son
+//! bras passe son temps à se déplacer. Les disques avancent tous en même temps.
 
+use super::collections::{self, Content};
 use super::task::Progress;
 use super::{places, uninstall, util, winapi};
 use crate::msg;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 const HEAD_LEN: u64 = 16 * 1024;
+/// En dessous, lire tout le fichier coûte à peine plus que d'en lire des extraits.
+const SAMPLED_FROM: u64 = 16 << 20;
+const SAMPLE_LEN: u64 = 64 * 1024;
+
+/// Ce qui est lu de chaque fichier pour le comparer aux autres.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Head,
+    /// Le milieu et la fin : deux vidéos différentes se ressemblent souvent au début.
+    Samples,
+    Whole,
+}
+
+/// Disque physique où se trouvent des fichiers à comparer.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Disk {
+    /// `None` si Windows ne le dit pas.
+    number: Option<u32>,
+    /// Lit vite plusieurs fichiers à la fois.
+    fast: bool,
+}
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -26,8 +53,17 @@ pub struct DupFile {
     pub path: PathBuf,
     pub modified: SystemTime,
     pub selected: bool,
+    pub role: Role,
+}
+
+/// À quoi sert sans doute une copie. Seules les simples copies sont à récupérer.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Role {
+    Copy,
     /// Sur un autre disque, ou dans un dossier de sauvegarde : copie sans doute voulue.
-    pub backup: bool,
+    Backup,
+    /// Fait partie d'un ensemble qui en a besoin, comme un pack de sons ou un projet.
+    Needed,
 }
 
 pub struct Group {
@@ -47,6 +83,7 @@ struct Candidate {
     size: u64,
     path: PathBuf,
     modified: SystemTime,
+    disk: Disk,
 }
 
 /// Cherche dans tous ces dossiers à la fois : deux copies peuvent être sur deux
@@ -71,20 +108,28 @@ pub fn find(roots: &[PathBuf], options: Options, progress: &Progress) -> Option<
         options,
         personal,
         installed,
+        folders: Mutex::default(),
         progress,
     };
-    let files: Vec<Candidate> = roots.iter().flat_map(|root| search.collect(root)).collect();
+    let files: Vec<Candidate> = roots
+        .par_iter()
+        .flat_map_iter(|root| search.collect(root, disk_of(root)))
+        .collect();
 
     let candidates = regroup(files.into_iter().map(|f| (f.size, f)));
     progress.begin_stage(msg!("Première comparaison"), 0);
-    let candidates = regroup_by_hash(candidates, HEAD_LEN, progress);
+    let candidates = regroup_by_hash(candidates, Part::Head, progress);
+    let (sampled, mut candidates): (Vec<_>, Vec<_>) = candidates
+        .into_iter()
+        .partition(|g| g[0].size >= SAMPLED_FROM);
+    candidates.extend(regroup_by_hash(sampled, Part::Samples, progress));
 
     // Les petits fichiers ont déjà été lus en entier.
     let (small, large): (Vec<_>, Vec<_>) =
         candidates.into_iter().partition(|g| g[0].size <= HEAD_LEN);
     let total = large.iter().flatten().map(|f| f.size).sum();
     progress.begin_stage(msg!("Comparaison du contenu"), total);
-    let mut identical = regroup_by_hash(large, u64::MAX, progress);
+    let mut identical = regroup_by_hash(large, Part::Whole, progress);
     identical.extend(small);
 
     if progress.cancelled() {
@@ -95,12 +140,22 @@ pub fn find(roots: &[PathBuf], options: Options, progress: &Progress) -> Option<
         .into_iter()
         .map(|files| Group {
             size: files[0].size,
-            files: without_hard_links(files),
+            files: to_files(files),
         })
-        .filter(|g| g.files.len() > 1)
         .collect();
+    let folders = search.folders.into_inner().unwrap();
+    let personal = |path: &Path| search.personal.contains(&lower(path));
+    collections::mark_needed(&mut groups, &folders, personal);
     groups.sort_by_key(|g| std::cmp::Reverse(g.wasted()));
     Some(groups)
+}
+
+fn disk_of(path: &Path) -> Disk {
+    let known = drive(path).and_then(|letter| winapi::disk_of(&letter));
+    Disk {
+        number: known.map(|(number, _)| number),
+        fast: known.is_some_and(|(_, fast)| fast),
+    }
 }
 
 fn lower(path: &Path) -> String {
@@ -113,11 +168,13 @@ struct Search<'a> {
     personal: HashSet<String>,
     /// Dossiers des logiciels installés.
     installed: HashSet<String>,
+    /// Contenu direct de chaque dossier parcouru.
+    folders: Mutex<HashMap<PathBuf, Content>>,
     progress: &'a Progress,
 }
 
 impl Search<'_> {
-    fn collect(&self, dir: &Path) -> Vec<Candidate> {
+    fn collect(&self, dir: &Path, disk: Disk) -> Vec<Candidate> {
         if self.progress.cancelled() || util::is_protected(dir) {
             return Vec::new();
         }
@@ -142,6 +199,7 @@ impl Search<'_> {
         }
         let mut files = Vec::new();
         let mut subdirs = Vec::new();
+        let mut content = Content::default();
         for entry in entries {
             let Ok(meta) = entry.metadata() else { continue };
             if meta.is_symlink() {
@@ -152,7 +210,12 @@ impl Search<'_> {
                 if !(skip && util::is_technical(&entry.file_name().to_string_lossy())) {
                     subdirs.push(path);
                 }
-            } else if meta.len() >= self.options.min_size.max(1)
+                continue;
+            }
+            content.files += 1;
+            content.bytes += meta.len();
+            content.parts += u64::from(collections::is_for_software(&path));
+            if meta.len() >= self.options.min_size.max(1)
                 && !util::is_cloud_only(&meta)
                 && !util::is_protected(&path)
                 && !(skip && util::is_program_part(&path))
@@ -161,12 +224,22 @@ impl Search<'_> {
                     size: meta.len(),
                     path,
                     modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                    disk,
                 });
             }
         }
+        content.compared = files.len() as u64;
+        if content.files > 0 {
+            let mut folders = self.folders.lock().unwrap();
+            folders.insert(dir.to_path_buf(), content);
+        }
         let bytes = files.iter().map(|f| f.size).sum();
         self.progress.add(files.len() as u64, bytes);
-        files.par_extend(subdirs.into_par_iter().flat_map_iter(|d| self.collect(&d)));
+        files.par_extend(
+            subdirs
+                .into_par_iter()
+                .flat_map_iter(|d| self.collect(&d, disk)),
+        );
         files
     }
 }
@@ -184,51 +257,98 @@ fn regroup<K: std::hash::Hash + Eq>(
 
 fn regroup_by_hash(
     groups: Vec<Vec<Candidate>>,
-    limit: u64,
+    part: Part,
     progress: &Progress,
 ) -> Vec<Vec<Candidate>> {
-    let hashed: Vec<_> = groups
+    let mut disks: HashMap<Disk, Vec<Candidate>> = HashMap::new();
+    for file in groups.into_iter().flatten() {
+        disks.entry(file.disk).or_default().push(file);
+    }
+    // Deux liens physiques partagent les mêmes octets : en supprimer un ne libère rien.
+    // Le premier lu est gardé, les autres sont écartés avant d'être lus en entier.
+    let seen = Mutex::new(HashSet::new());
+    let read = |file: Candidate| {
+        if progress.cancelled() {
+            return None;
+        }
+        // Illisible ou verrouillé : on ne peut rien affirmer, donc on l'écarte.
+        let mut reader = open(&file.path, part)?;
+        if part == Part::Head
+            && let Some(id) = winapi::file_id(&reader)
+            && !seen.lock().unwrap().insert(id)
+        {
+            return None;
+        }
+        let hash = hash(&mut reader, file.size, part, progress)?;
+        progress.add(1, 0);
+        Some(((file.size, hash), file))
+    };
+    let hashed: Vec<_> = disks
         .into_par_iter()
-        .flatten()
-        .filter_map(|file| {
-            // Illisible ou verrouillé : on ne peut rien affirmer, donc on l'écarte.
-            let hash = hash(&file.path, limit, progress)?;
-            progress.add(1, 0);
-            Some(((file.size, hash), file))
+        .flat_map(|(disk, mut files)| -> Vec<_> {
+            if disk.fast {
+                return files.into_par_iter().filter_map(read).collect();
+            }
+            // Les fichiers d'un même dossier sont souvent voisins sur le disque.
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            files.into_iter().filter_map(read).collect()
         })
         .collect();
     regroup(hashed.into_iter())
 }
 
-fn hash(path: &Path, limit: u64, progress: &Progress) -> Option<blake3::Hash> {
-    let mut reader = File::open(path).ok()?.take(limit);
-    let mut hasher = blake3::Hasher::new();
-    let mut buffer = vec![0; limit.min(256 * 1024) as usize];
-    loop {
-        if progress.cancelled() {
-            return None;
-        }
-        match reader.read(&mut buffer).ok()? {
-            0 => return Some(hasher.finalize()),
-            n => {
-                hasher.update(&buffer[..n]);
-                progress.add(0, n as u64);
-            }
-        }
+fn open(path: &Path, part: Part) -> Option<File> {
+    // Windows prépare la suite du fichier pendant que l'on en compare le début.
+    const FILE_FLAG_SEQUENTIAL_SCAN: u32 = 0x0800_0000;
+    let mut options = File::options();
+    options.read(true);
+    if part == Part::Whole {
+        options.custom_flags(FILE_FLAG_SEQUENTIAL_SCAN);
     }
+    options.open(path).ok()
 }
 
-/// Deux liens physiques partagent les mêmes octets : en supprimer un ne libère rien.
-fn without_hard_links(files: Vec<Candidate>) -> Vec<DupFile> {
-    let mut seen = HashSet::new();
+fn hash(file: &mut File, size: u64, part: Part, progress: &Progress) -> Option<blake3::Hash> {
+    let mut hasher = blake3::Hasher::new();
+    let mut add = |start: u64, length: u64| {
+        if start > 0 {
+            file.seek(SeekFrom::Start(start)).ok()?;
+        }
+        let mut reader = file.take(length);
+        let mut buffer = vec![0; length.min(size).min(1 << 20) as usize];
+        loop {
+            if progress.cancelled() {
+                return None;
+            }
+            match reader.read(&mut buffer).ok()? {
+                0 => return Some(()),
+                n => {
+                    hasher.update(&buffer[..n]);
+                    progress.add(0, n as u64);
+                }
+            }
+        }
+    };
+    match part {
+        Part::Head => add(0, HEAD_LEN)?,
+        Part::Samples => {
+            add(size / 2, SAMPLE_LEN)?;
+            add(size.saturating_sub(SAMPLE_LEN), SAMPLE_LEN)?;
+        }
+        // Sans limite : un fichier qui vient de grossir n'est plus identique.
+        Part::Whole => add(0, u64::MAX)?,
+    }
+    Some(hasher.finalize())
+}
+
+fn to_files(files: Vec<Candidate>) -> Vec<DupFile> {
     let mut files: Vec<DupFile> = files
         .into_iter()
-        .filter(|f| winapi::file_id(&f.path).is_none_or(|id| seen.insert(id)))
         .map(|f| DupFile {
             path: f.path,
             modified: f.modified,
             selected: false,
-            backup: false,
+            role: Role::Copy,
         })
         .collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -252,7 +372,9 @@ fn mark_backups(files: &mut [DupFile], home: Option<String>) {
         files.first().and_then(|f| drive(&f.path))
     };
     for file in files {
-        file.backup = drive(&file.path) != main || in_backup_folder(&file.path);
+        if drive(&file.path) != main || in_backup_folder(&file.path) {
+            file.role = Role::Backup;
+        }
     }
 }
 
@@ -267,27 +389,32 @@ fn in_backup_folder(path: &Path) -> bool {
 }
 
 impl Group {
-    /// Espace perdu par rapport à une copie unique, sans compter les sauvegardes.
+    /// Espace perdu par rapport à une copie unique, sans compter les copies sans doute utiles.
     pub fn wasted(&self) -> u64 {
-        let copies = self.files.iter().filter(|f| !f.backup).count() as u64;
+        let copies = self.files.iter().filter(|f| f.role == Role::Copy).count() as u64;
         self.size * copies.saturating_sub(1)
+    }
+
+    /// Rien à récupérer, car chaque copie sert là où elle est.
+    pub fn is_needed(&self) -> bool {
+        self.wasted() == 0 && self.files.iter().any(|f| f.role == Role::Needed)
     }
 
     pub fn selected(&self) -> usize {
         self.files.iter().filter(|f| f.selected).count()
     }
 
-    /// Coche toutes les copies sauf une, et sauf les sauvegardes probables.
+    /// Coche toutes les copies sauf une, et sauf celles qui sont sans doute utiles.
     pub fn select_all_but(&mut self, keep: Keep) {
         let files = &self.files;
-        let indices = (0..files.len()).filter(|&i| !files[i].backup);
+        let indices = (0..files.len()).filter(|&i| files[i].role == Role::Copy);
         let kept = match keep {
             Keep::Oldest => indices.min_by_key(|&i| files[i].modified),
             Keep::Newest => indices.max_by_key(|&i| files[i].modified),
             Keep::ShortestPath => indices.min_by_key(|&i| files[i].path.as_os_str().len()),
         };
         for (i, file) in self.files.iter_mut().enumerate() {
-            file.selected = !file.backup && Some(i) != kept;
+            file.selected = file.role == Role::Copy && Some(i) != kept;
         }
     }
 
@@ -361,6 +488,79 @@ mod tests {
     }
 
     #[test]
+    fn big_files_are_read_in_full_only_if_their_samples_match() {
+        let dir = TempDir::new();
+        let content = vec![7u8; SAMPLED_FROM as usize + 5];
+        let size = content.len() as u64;
+        let read = || {
+            let progress = Progress::default();
+            let options = Options {
+                min_size: 1,
+                skip_technical: true,
+            };
+            let groups = find(std::slice::from_ref(&dir.0), options, &progress).unwrap();
+            let total = progress
+                .total_bytes
+                .load(std::sync::atomic::Ordering::Relaxed);
+            (groups.iter().map(names).collect::<Vec<_>>(), total)
+        };
+        let a = dir.file("a.bin", &content);
+        let mut other_end = content.clone();
+        *other_end.last_mut().unwrap() = 8;
+        dir.file("fin.bin", &other_end);
+        // Un lien physique ne compte pas pour une copie, et n'est pas relu.
+        std::fs::hard_link(&a, dir.0.join("lien.bin")).unwrap();
+        assert_eq!(read(), (vec![], 0));
+
+        // Différent là où aucun extrait n'est pris : seule la lecture complète le voit.
+        let mut hidden = content.clone();
+        hidden[SAMPLED_FROM as usize / 4] = 8;
+        dir.file("piege.bin", &hidden);
+        assert_eq!(read(), (vec![], 2 * size));
+
+        std::fs::remove_file(dir.0.join("lien.bin")).unwrap();
+        dir.file("b.bin", &content);
+        let same = vec!["a.bin".to_owned(), "b.bin".to_owned()];
+        assert_eq!(read(), (vec![same], 3 * size));
+    }
+
+    /// Un disque à plateaux est lu fichier par fichier : le résultat doit être le même.
+    #[test]
+    fn slow_and_fast_disks_give_the_same_groups() {
+        let dir = TempDir::new();
+        let disk = |number, fast| Disk {
+            number: Some(number),
+            fast,
+        };
+        let files = |disks: [Disk; 2]| -> Vec<Vec<Candidate>> {
+            let file = |(i, content): (usize, &[u8; 5])| Candidate {
+                size: 5,
+                path: dir.file(&format!("{i}.txt"), content),
+                modified: SystemTime::UNIX_EPOCH,
+                disk: disks[i % 2],
+            };
+            let contents = [b"aaaaa", b"aaaaa", b"bbbbb", b"ccccc", b"bbbbb"];
+            vec![contents.into_iter().enumerate().map(file).collect()]
+        };
+        for disks in [
+            [disk(0, true), disk(0, true)],
+            [disk(0, false), disk(0, false)],
+            [disk(0, true), disk(1, false)],
+        ] {
+            let groups = regroup_by_hash(files(disks), Part::Head, &Progress::default());
+            let mut found: Vec<Vec<String>> = groups
+                .into_iter()
+                .map(|files| {
+                    let files = to_files(files);
+                    names(&Group { size: 5, files })
+                })
+                .collect();
+            found.sort();
+            assert_eq!(found, [["0.txt", "1.txt"], ["2.txt", "4.txt"]]);
+        }
+    }
+
+    #[test]
     fn never_deletes_the_last_copy_or_a_changed_file() {
         let dir = TempDir::new();
         let a = dir.file("a.bin", b"contenu");
@@ -394,7 +594,7 @@ mod tests {
                 path: path.into(),
                 modified: SystemTime::UNIX_EPOCH,
                 selected: false,
-                backup: false,
+                role: Role::Copy,
             };
             let mut files: Vec<DupFile> = paths.iter().map(file).collect();
             mark_backups(&mut files, Some("c:".into()));

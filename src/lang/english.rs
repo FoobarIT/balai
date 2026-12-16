@@ -727,14 +727,20 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Warning: each app needs its own copy of some files. Deleting these duplicates may stop apps from working.",
     ),
     (
+        "{} en plusieurs exemplaires, mais sans doute utiles là où ils sont : plusieurs packs de sons, projets ou jeux partagent souvent les mêmes fichiers.",
+        "{} with several copies, but probably needed where they are: sound packs, projects or games often share the same files.",
+    ),
+    ("Les masquer", "Hide them"),
+    ("Les afficher", "Show them"),
+    (
         "{} à récupérer : {} en plusieurs exemplaires",
         "{} to free up: {} with several copies",
     ),
     ("Garder", "Keep"),
     ("Cocher les copies en trop", "Tick the extra copies"),
     (
-        "Un exemplaire de chaque fichier reste décoché, ainsi que les copies qui semblent être des sauvegardes",
-        "One copy of each file stays unticked, and so do copies that look like backups",
+        "Un exemplaire de chaque fichier reste décoché, ainsi que les copies qui semblent utiles",
+        "One copy of each file stays unticked, and so do copies that look useful",
     ),
     ("Tout décocher", "Untick all"),
     (
@@ -746,11 +752,16 @@ pub const TEXTS: &[(&str, &str)] = &[
         "The app can see that these files are identical, not whether you need them. If in doubt, keep them.",
     ),
     ("Sauvegarde ?", "Backup?"),
+    ("Utile ici ?", "Needed here?"),
     (
         "Il faut garder au moins un exemplaire de chaque fichier.",
         "At least one copy of each file must be kept.",
     ),
     ("Le même fichier, {} fois", "The same file, {} times"),
+    (
+        "sans doute utile à chaque endroit",
+        "probably needed in each place",
+    ),
     (
         "sans doute une copie de sauvegarde",
         "probably a backup copy",
@@ -911,6 +922,25 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Autres", "Others"),
     ("Fichiers", "Files"),
     ("Forcer la suppression", "Force delete"),
+    ("Mises à jour", "Updates"),
+    ("Vous avez la version {}.", "You have version {}."),
+    (
+        "Au clic, le logiciel demande à GitHub le numéro de la dernière version. Rien n'est installé sans vous.",
+        "When you click, the app asks GitHub for the latest version number. Nothing is installed without you.",
+    ),
+    ("C'est la plus récente.", "This is the latest one."),
+    ("La version {} est disponible.", "Version {} is available."),
+    (
+        "Téléchargez l'installateur, puis lancez-le : il remplace votre version et garde vos réglages.",
+        "Download the installer, then run it: it replaces your version and keeps your settings.",
+    ),
+    (
+        "Impossible de vérifier. Êtes-vous connecté à Internet ?",
+        "Could not check. Are you connected to the Internet?",
+    ),
+    ("Vérification…", "Checking…"),
+    ("Ouvrir la page de téléchargement", "Open the download page"),
+    ("Vérifier les mises à jour", "Check for updates"),
     (
         "Vos choix sont gardés pour la prochaine fois.",
         "Your choices are kept for next time.",
@@ -953,8 +983,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("À propos", "About"),
     ("Balai, version {}", "Balai, version {}"),
     (
-        "Tout se passe sur votre PC : le logiciel n'envoie rien sur Internet.",
-        "Everything stays on your PC: the app sends nothing over the Internet.",
+        "Tout se passe sur votre PC. Le logiciel ne va sur Internet que si vous cliquez sur « Vérifier les mises à jour », et ne dit rien de vous ni de vos fichiers.",
+        "Everything happens on your PC. The app goes online only when you click \"Check for updates\", and says nothing about you or your files.",
     ),
     (
         "Police Inter, libre, sous licence SIL Open Font License.",

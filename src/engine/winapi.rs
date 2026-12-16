@@ -21,6 +21,13 @@ use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject,
     GetDIBits,
 };
+use windows::Win32::Networking::WinHttp::{
+    INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_DISABLE_COOKIES,
+    WINHTTP_DISABLE_REDIRECTS, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_DISABLE_FEATURE,
+    WINHTTP_QUERY_LOCATION, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+    WinHttpQueryHeaders, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
+    WinHttpSetTimeouts,
+};
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, GetDriveTypeW, GetFileInformationByHandle, GetFileVersionInfoSizeW,
     GetFileVersionInfoW, GetVolumeInformationW, VerQueryValueW,
@@ -81,8 +88,7 @@ fn wide(path: &Path) -> Vec<u16> {
 }
 
 /// Identifiant physique du fichier : identique pour deux liens physiques.
-pub fn file_id(path: &Path) -> Option<(u32, u64)> {
-    let file = File::open(path).ok()?;
+pub fn file_id(file: &File) -> Option<(u32, u64)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY : `file` garde le handle ouvert pendant l'appel.
     unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
@@ -399,17 +405,28 @@ fn raw_drive(number: u32) -> Option<RawDrive> {
 
 /// Lettres attribuées par Windows, et numéros des disques physiques derrière chacune.
 pub fn drive_letters() -> Vec<(char, Vec<u32>)> {
-    const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x56_0000;
     ('A'..='Z')
-        .filter_map(|letter| {
-            let device = open_device(&format!("{letter}:"))?;
-            let answer = ask_device(&device, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, &[], 1024)?;
-            // VOLUME_DISK_EXTENTS : 8 octets, puis 24 par morceau de disque.
-            let parts = answer.get(8..)?.as_chunks::<24>().0.iter();
-            let disks = parts.map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]]));
-            Some((letter, disks.collect()))
-        })
+        .filter_map(|letter| Some((letter, disks_behind(&open_device(&format!("{letter}:"))?)?)))
         .collect()
+}
+
+fn disks_behind(volume: &File) -> Option<Vec<u32>> {
+    const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x56_0000;
+    let answer = ask_device(volume, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, &[], 1024)?;
+    // VOLUME_DISK_EXTENTS : 8 octets, puis 24 par morceau de disque.
+    let parts = answer.get(8..)?.as_chunks::<24>().0.iter();
+    let disks = parts.map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]]));
+    Some(disks.collect())
+}
+
+/// Numéro du disque physique derrière « C: », et s'il lit vite plusieurs fichiers à la
+/// fois. Seul un SSD déclaré l'est : le bras d'un disque à plateaux s'épuise en allers-retours.
+pub fn disk_of(letter: &str) -> Option<(u32, bool)> {
+    let volume = open_device(letter)?;
+    let query = words(&[StorageDeviceSeekPenaltyProperty.0 as u32, 0, 0]);
+    let answer = ask_device(&volume, IOCTL_STORAGE_QUERY_PROPERTY, &query, 12);
+    let fast = answer.is_some_and(|a| a.get(8) == Some(&0));
+    Some((*disks_behind(&volume)?.first()?, fast))
 }
 
 /// Exécute `work` avec COM initialisé sur ce thread.
@@ -1036,6 +1053,65 @@ fn restart_with(options: &str) -> bool {
     };
     // Par convention, une valeur supérieure à 32 signifie « réussi ».
     result.0 as usize > 32
+}
+
+/// Handle de WinHTTP, fermé tout seul.
+struct Internet(*mut std::ffi::c_void);
+
+impl Internet {
+    fn new(handle: *mut std::ffi::c_void) -> Option<Self> {
+        (!handle.is_null()).then_some(Self(handle))
+    }
+}
+
+impl Drop for Internet {
+    fn drop(&mut self) {
+        // SAFETY : handle non nul reçu de WinHTTP, fermé une seule fois.
+        let _ = unsafe { WinHttpCloseHandle(self.0) };
+    }
+}
+
+/// Adresse vers laquelle ce site renvoie (HTTPS), sans y aller ni lire la page.
+/// `None` si le site ne répond pas ou ne renvoie nulle part.
+pub fn redirection(host: &str, path: &str) -> Option<String> {
+    const TIMEOUT: i32 = 10_000;
+    let (host, path) = (HSTRING::from(host), HSTRING::from(path));
+    let none = PCWSTR::null();
+    let disabled = (WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES).to_ne_bytes();
+    let mut address = [0u16; 1024];
+    let mut bytes = size_of_val(&address) as u32;
+    // SAFETY : textes et tampon vivent pendant les appels ; `bytes` est la taille du tampon.
+    // Les handles sont fermés dans l'ordre inverse de leur création.
+    unsafe {
+        let proxy = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
+        let session = Internet::new(WinHttpOpen(w!("Balai"), proxy, none, none, 0))?;
+        WinHttpSetTimeouts(session.0, TIMEOUT, TIMEOUT, TIMEOUT, TIMEOUT).ok()?;
+        let port = INTERNET_DEFAULT_HTTPS_PORT;
+        let site = Internet::new(WinHttpConnect(session.0, &host, port, 0))?;
+        let request = Internet::new(WinHttpOpenRequest(
+            site.0,
+            w!("HEAD"),
+            &path,
+            none,
+            none,
+            std::ptr::null(),
+            WINHTTP_FLAG_SECURE,
+        ))?;
+        let option = WINHTTP_OPTION_DISABLE_FEATURE;
+        WinHttpSetOption(Some(request.0), option, Some(&disabled)).ok()?;
+        WinHttpSendRequest(request.0, None, None, 0, 0, 0).ok()?;
+        WinHttpReceiveResponse(request.0, std::ptr::null_mut()).ok()?;
+        WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_LOCATION,
+            none,
+            Some(address.as_mut_ptr().cast()),
+            &mut bytes,
+            std::ptr::null_mut(),
+        )
+        .ok()?;
+    }
+    String::from_utf16(address.get(..bytes as usize / 2)?).ok()
 }
 
 #[cfg(test)]

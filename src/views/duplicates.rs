@@ -1,6 +1,6 @@
 use super::disk::recycle_summary;
 use super::{Headline, Refused};
-use crate::engine::duplicates::{self, Group, Keep, Options};
+use crate::engine::duplicates::{self, Group, Keep, Options, Role};
 use crate::engine::places;
 use crate::engine::task::{Task, take_finished};
 use crate::engine::util::{count_of, format_age, format_size};
@@ -31,6 +31,8 @@ pub struct DuplicatesView {
     groups: Option<Vec<Group>>,
     /// Lignes affichées, dans l'ordre : un en-tête puis les copies de chaque groupe.
     rows: Vec<Row>,
+    /// Montre aussi les fichiers sans doute utiles à chaque endroit.
+    show_needed: bool,
     keep: Keep,
     confirming: Option<Vec<PathBuf>>,
     message: Option<String>,
@@ -54,6 +56,7 @@ impl Default for DuplicatesView {
             recycling: None,
             groups: None,
             rows: Vec::new(),
+            show_needed: false,
             keep: Keep::Oldest,
             confirming: None,
             message: None,
@@ -146,15 +149,19 @@ impl DuplicatesView {
     }
 
     fn set_groups(&mut self, groups: Vec<Group>) {
+        self.groups = Some(groups);
+        self.list_rows();
+    }
+
+    fn list_rows(&mut self) {
+        let groups = self.groups.iter().flatten().enumerate();
         self.rows = groups
-            .iter()
-            .enumerate()
+            .filter(|(_, group)| self.show_needed || !group.is_needed())
             .flat_map(|(g, group)| {
                 let files = (0..group.files.len()).map(move |f| Row::File(g, f));
                 std::iter::once(Row::Header(g)).chain(files)
             })
             .collect();
-        self.groups = Some(groups);
     }
 
     fn recycled(&mut self, report: RecycleReport) {
@@ -304,11 +311,50 @@ impl DuplicatesView {
         }
     }
 
+    /// Dit ce qui a été laissé de côté, et permet de le voir.
+    fn needed_notice(&mut self, ui: &mut Ui) {
+        let groups = self.groups.iter().flatten();
+        let needed = groups.filter(|g| g.is_needed()).count();
+        if needed == 0 {
+            return;
+        }
+        if needed == self.groups.iter().flatten().count() {
+            ui.label(RichText::new(tr!("Aucun doublon inutile")).size(16.0));
+        }
+        ui.label(muted(tr!(
+            "{} en plusieurs exemplaires, mais sans doute utiles là où ils sont : plusieurs packs \
+             de sons, projets ou jeux partagent souvent les mêmes fichiers.",
+            count_of(needed as u64, "fichier")
+        )));
+        let label = if self.show_needed {
+            tr!("Les masquer")
+        } else {
+            tr!("Les afficher")
+        };
+        if ui.button(label).clicked() {
+            self.show_needed ^= true;
+            if !self.show_needed {
+                // Rien de coché ne doit rester hors de vue.
+                let groups = self.groups.iter_mut().flatten();
+                for group in groups.filter(|g| g.is_needed()) {
+                    group.files.iter_mut().for_each(|f| f.selected = false);
+                }
+            }
+            self.list_rows();
+        }
+        ui.add_space(8.0);
+    }
+
     fn results(&mut self, ui: &mut Ui) {
+        self.needed_notice(ui);
         let Some(groups) = &mut self.groups else {
             return;
         };
+        if self.rows.is_empty() {
+            return;
+        }
         let wasted: u64 = groups.iter().map(Group::wasted).sum();
+        let useful = groups.iter().filter(|g| !g.is_needed()).count();
         let selected: usize = groups.iter().map(Group::selected).sum();
         let selected_size: u64 = groups.iter().map(|g| g.size * g.selected() as u64).sum();
 
@@ -316,7 +362,7 @@ impl DuplicatesView {
             RichText::new(tr!(
                 "{} à récupérer : {} en plusieurs exemplaires",
                 format_size(wasted),
-                count_of(groups.len() as u64, "fichier")
+                count_of(useful as u64, "fichier")
             ))
             .size(16.0)
             .family(ui::semibold()),
@@ -335,7 +381,7 @@ impl DuplicatesView {
             }
             if ui
                 .button(tr!("Cocher les copies en trop"))
-                .on_hover_text(tr!("Un exemplaire de chaque fichier reste décoché, ainsi que les copies qui semblent être des sauvegardes")).clicked() {
+                .on_hover_text(tr!("Un exemplaire de chaque fichier reste décoché, ainsi que les copies qui semblent utiles")).clicked() {
                 groups.iter_mut().for_each(|g| g.select_all_but(self.keep));
             }
             if ui.button(tr!("Tout décocher")).clicked() {
@@ -378,10 +424,10 @@ impl DuplicatesView {
                             let group = &mut groups[g];
                             let size = group.size;
                             let file = &mut group.files[f];
-                            let age = if file.backup {
-                                tr!("Sauvegarde ?").to_owned()
-                            } else {
-                                format_age(file.modified)
+                            let age = match file.role {
+                                Role::Copy => format_age(file.modified),
+                                Role::Backup => tr!("Sauvegarde ?").to_owned(),
+                                Role::Needed => tr!("Utile ici ?").to_owned(),
                             };
                             ui::file_row(ui, Some(&mut file.selected), &file.path, age, size);
                             // Toujours garder au moins un exemplaire.
@@ -411,6 +457,7 @@ fn header_row(ui: &mut Ui, group: &Group) {
                     .color(color::accent()),
             );
             ui.label(muted(match group.wasted() {
+                0 if group.is_needed() => tr!("sans doute utile à chaque endroit").to_owned(),
                 0 => tr!("sans doute une copie de sauvegarde").to_owned(),
                 wasted => tr!("{} à récupérer", format_size(wasted)),
             }));

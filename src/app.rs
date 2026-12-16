@@ -12,7 +12,7 @@ use crate::views::duplicates::DuplicatesView;
 use crate::views::home::{Card, HomeAction, HomeView};
 use crate::views::leftovers::LeftoversView;
 use crate::views::map::MapOptions;
-use crate::views::options::{History, Options};
+use crate::views::options::{History, Options, Updates};
 use crate::views::startup::StartupView;
 use crate::views::uninstall::UninstallView;
 use eframe::egui::{
@@ -27,6 +27,7 @@ pub struct App {
     logo: Option<TextureHandle>,
     page: Page,
     options: Options,
+    updates: Updates,
     /// Thème déjà appliqué à la barre de titre.
     title_bar: Option<bool>,
     home: HomeView,
@@ -47,6 +48,7 @@ impl App {
             logo: None,
             page: Page::Home,
             options: storage.map(Options::load).unwrap_or_default(),
+            updates: Updates::default(),
             title_bar: None,
             home: HomeView::default(),
             clean: CleanView::default(),
@@ -276,6 +278,7 @@ impl App {
         self.blocked.poll(&ctx);
         self.leftovers.poll(&ctx);
         self.uninstall.poll(&ctx);
+        self.updates.poll();
         if self.disk.take_uninstall_request() {
             self.open(&ctx, Page::Uninstall);
         }
@@ -331,7 +334,7 @@ impl App {
                         kept: self.disk.has_history(),
                         forget: false,
                     };
-                    if self.options.ui(ui, &mut history) {
+                    if self.options.ui(ui, &mut history, &mut self.updates) {
                         self.apply_options(&ctx);
                     }
                     if history.forget {
@@ -594,6 +597,40 @@ mod tests {
         assert!(!is_shown(&harness, "film.mkv"));
         toggle_advanced(&mut harness);
         assert!(is_shown(&harness, "film.mkv"));
+    }
+
+    #[test]
+    fn files_shared_by_several_packs_are_set_aside() {
+        let dir = TempDir::new();
+        let file = |name: &str, byte| dir.file(name, &vec![byte; 2 << 20]);
+        for (pack, byte) in [("Pack A", 1), ("Pack B", 5)] {
+            file(&format!("{pack}/Presets/Basse.fxp"), 0);
+            file(&format!("{pack}/Presets/Piano.fxp"), byte);
+            file(&format!("{pack}/Presets/Violon.fxp"), byte + 1);
+        }
+        let mut harness = open_app();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().duplicates.set_root(dir.0.clone());
+        click(&mut harness, "Fichiers en double");
+        harness.state_mut().duplicates.search(&ctx);
+        wait_for(&mut harness, "Les afficher");
+        assert!(is_shown(&harness, "Aucun doublon inutile"));
+        assert!(!is_shown(&harness, "Cocher les copies en trop"));
+        capture(&mut harness, "packs-seuls");
+
+        // Une vraie copie en trop s'affiche, elle.
+        file("Photos/plage.jpg", 9);
+        file("Photos/plage (1).jpg", 9);
+        harness.state_mut().duplicates.search(&ctx);
+        wait_for(&mut harness, "Cocher les copies en trop");
+        assert!(harness.query_by_label_contains("Basse.fxp").is_none());
+        click(&mut harness, "Les afficher");
+        assert!(harness.query_all_by_label_contains("Basse.fxp").count() > 0);
+        click(&mut harness, "Cocher les copies en trop");
+        capture(&mut harness, "packs-affiches");
+        assert!(is_shown(&harness, "Mettre à la Corbeille (2,0 Mo)"));
+        click(&mut harness, "Les masquer");
+        assert!(is_shown(&harness, "Mettre à la Corbeille (2,0 Mo)"));
     }
 
     #[test]
@@ -1002,6 +1039,41 @@ mod tests {
             click(&mut harness, label);
             capture(&mut harness, name);
         }
+    }
+
+    #[test]
+    fn a_newer_version_leads_to_the_download_page() {
+        use crate::engine::update::{DOWNLOAD_PAGE, Outcome};
+        let mut harness = open_app();
+        click(&mut harness, "Options");
+        assert!(is_shown(&harness, "Vérifier les mises à jour"));
+        harness
+            .state_mut()
+            .updates
+            .set_outcome(Outcome::Unreachable);
+        harness.run_steps(2);
+        assert!(is_shown(&harness, "Vérifier les mises à jour"));
+        harness.state_mut().updates.set_outcome(Outcome::UpToDate);
+        harness.run_steps(2);
+        assert!(is_shown(&harness, "C'est la plus récente."));
+        capture(&mut harness, "maj-a-jour");
+
+        let newer = Outcome::Newer("9.9.9".into());
+        harness.state_mut().updates.set_outcome(newer);
+        harness.run_steps(2);
+        assert!(is_shown(&harness, "La version 9.9.9 est disponible."));
+        capture(&mut harness, "maj-disponible");
+        harness
+            .get_by_label("Ouvrir la page de téléchargement")
+            .click();
+        let opened = (0..4).any(|_| {
+            harness.step();
+            let commands = &harness.output().platform_output.commands;
+            commands.iter().any(
+                |c| matches!(c, egui::OutputCommand::OpenUrl(open) if open.url == DOWNLOAD_PAGE),
+            )
+        });
+        assert!(opened, "la page n'a pas été ouverte");
     }
 
     /// Sert aussi aux images du README : rien n'y vient du PC.

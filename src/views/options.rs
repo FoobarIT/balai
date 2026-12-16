@@ -1,11 +1,13 @@
 //! Réglages du logiciel, retrouvés d'un lancement à l'autre.
 
+use crate::engine::task::{self, Task};
+use crate::engine::update::{self, Outcome};
 use crate::engine::util::open_folder;
 use crate::engine::{context_menu, leftovers, winapi};
 use crate::lang::{self, Lang};
 use crate::tr;
-use crate::ui::{self, muted, semibold};
-use eframe::egui::{Button, Context, RichText, ScrollArea, ThemePreference, Ui};
+use crate::ui::{self, color, muted, semibold};
+use eframe::egui::{Button, Context, OpenUrl, RichText, ScrollArea, ThemePreference, Ui};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Language {
@@ -29,6 +31,71 @@ pub struct Options {
 pub struct History {
     pub kept: bool,
     pub forget: bool,
+}
+
+/// Recherche d'une version plus récente. Rien ne part avant le clic.
+#[derive(Default)]
+pub struct Updates {
+    task: Option<Task<Outcome>>,
+    outcome: Option<Outcome>,
+}
+
+impl Updates {
+    pub fn poll(&mut self) {
+        if let Some(result) = task::take_finished(&mut self.task) {
+            self.outcome = Some(result.unwrap_or(Outcome::Unreachable));
+        }
+    }
+
+    #[cfg(test)]
+    pub fn set_outcome(&mut self, outcome: Outcome) {
+        self.outcome = Some(outcome);
+    }
+
+    fn ui(&mut self, ui: &mut Ui) {
+        ui::card(ui, |ui| {
+            heading(ui, tr!("Mises à jour"));
+            ui.label(tr!("Vous avez la version {}.", env!("CARGO_PKG_VERSION")));
+            match &self.outcome {
+                _ if self.task.is_some() => {}
+                None => {
+                    ui.label(muted(tr!(
+                        "Au clic, le logiciel demande à GitHub le numéro de la dernière version. \
+                         Rien n'est installé sans vous."
+                    )));
+                }
+                Some(Outcome::UpToDate) => {
+                    ui.colored_label(color::success(), tr!("C'est la plus récente."));
+                }
+                Some(Outcome::Newer(version)) => {
+                    let text = tr!("La version {} est disponible.", version);
+                    ui.colored_label(color::accent(), text);
+                    ui.label(muted(tr!(
+                        "Téléchargez l'installateur, puis lancez-le : il remplace votre version \
+                         et garde vos réglages."
+                    )));
+                }
+                Some(Outcome::Unreachable) => {
+                    let text = tr!("Impossible de vérifier. Êtes-vous connecté à Internet ?");
+                    ui.colored_label(color::warning(), text);
+                }
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if self.task.is_some() {
+                    ui.spinner();
+                    ui.label(tr!("Vérification…"));
+                } else if matches!(self.outcome, Some(Outcome::Newer(_))) {
+                    let button = ui::primary(tr!("Ouvrir la page de téléchargement"));
+                    if ui.add(button).clicked() {
+                        ui.open_url(OpenUrl::new_tab(update::DOWNLOAD_PAGE));
+                    }
+                } else if ui.button(tr!("Vérifier les mises à jour")).clicked() {
+                    self.task = Some(ui::spawn(ui.ctx(), |_| update::check()));
+                }
+            });
+        });
+    }
 }
 
 const LANGUAGE_KEY: &str = "langue";
@@ -111,7 +178,7 @@ impl Options {
 
     /// Renvoie `true` si un réglage vient de changer.
     /// `history` indique s'il y a des analyses passées à oublier, et reçoit la demande.
-    pub fn ui(&mut self, ui: &mut Ui, history: &mut History) -> bool {
+    pub fn ui(&mut self, ui: &mut Ui, history: &mut History, updates: &mut Updates) -> bool {
         let before = *self;
         ui::title(
             ui,
@@ -119,6 +186,8 @@ impl Options {
             tr!("Vos choix sont gardés pour la prochaine fois."),
         );
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            updates.ui(ui);
+
             let labels = [
                 (Language::Automatic, tr!("Comme Windows")),
                 // Chaque langue se présente dans sa propre langue.
@@ -201,7 +270,8 @@ impl Options {
                 heading(ui, tr!("À propos"));
                 ui.label(tr!("Balai, version {}", env!("CARGO_PKG_VERSION")));
                 ui.label(muted(tr!(
-                    "Tout se passe sur votre PC : le logiciel n'envoie rien sur Internet."
+                    "Tout se passe sur votre PC. Le logiciel ne va sur Internet que si vous cliquez \
+                     sur « Vérifier les mises à jour », et ne dit rien de vous ni de vos fichiers."
                 )));
                 ui.label(
                     muted(tr!(
