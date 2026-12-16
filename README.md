@@ -100,6 +100,10 @@ To build the installer and the portable archive, install [Inno Setup](https://jr
 powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Iscc "C:\path\to\ISCC.exe"
 ```
 
+## License
+
+Balai is available under the [MIT License](LICENSE).
+
 ## Credits
 
 The interface uses [Inter](https://rsms.me/inter/), distributed under the SIL Open Font License. The licences of all third-party components are included with each download.

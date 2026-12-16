@@ -57,7 +57,7 @@ foreach ($package in $packages | Sort-Object name) {
 & $Iscc /Qp "/DAppVersion=$version" installer\balai.iss
 if ($LASTEXITCODE) { throw 'Inno Setup failed' }
 
-Compress-Archive -Path $exe, (Join-Path $dist 'THIRD-PARTY-NOTICES.txt') `
+Compress-Archive -Path $exe, (Join-Path $root 'LICENSE'), (Join-Path $dist 'THIRD-PARTY-NOTICES.txt') `
     -DestinationPath (Join-Path $dist "Balai-$version-portable.zip")
 
 $sums = Get-ChildItem $dist -File | Where-Object Extension -In '.exe', '.zip' | ForEach-Object {

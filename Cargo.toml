@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Free up space and properly uninstall software on Windows"
 repository = "https://github.com/FoobarIT/balai"
+license = "MIT"
 publish = false
 
 [dependencies]
