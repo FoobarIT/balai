@@ -1,6 +1,6 @@
 [package]
 name = "balai"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Free up space and properly uninstall software on Windows"
 repository = "https://github.com/FoobarIT/balai"
@@ -15,6 +15,10 @@ raw-window-handle = "0.6"
 rfd = "0.18"
 sysinfo = { version = "0.40", default-features = false, features = ["disk"] }
 windows = { version = "0.62", features = [
+    "ApplicationModel",
+    "ApplicationModel_Core",
+    "Foundation",
+    "Management_Deployment",
     "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Globalization",
@@ -24,6 +28,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_Ole",
     "Win32_System_Registry",
     "Win32_System_Services",

@@ -7,6 +7,7 @@ use crate::views::Page;
 use crate::views::blocked::BlockedView;
 use crate::views::clean::CleanView;
 use crate::views::disk::DiskView;
+use crate::views::drives::DrivesView;
 use crate::views::duplicates::DuplicatesView;
 use crate::views::home::{Card, HomeAction, HomeView};
 use crate::views::leftovers::LeftoversView;
@@ -31,6 +32,7 @@ pub struct App {
     home: HomeView,
     clean: CleanView,
     disk: DiskView,
+    drives: DrivesView,
     duplicates: DuplicatesView,
     blocked: BlockedView,
     startup: StartupView,
@@ -49,6 +51,7 @@ impl App {
             home: HomeView::default(),
             clean: CleanView::default(),
             disk: DiskView::default(),
+            drives: DrivesView::default(),
             duplicates: DuplicatesView::default(),
             blocked: BlockedView::default(),
             startup: StartupView::default(),
@@ -75,6 +78,11 @@ impl App {
         self.open(ctx, Page::Uninstall);
     }
 
+    /// Vérifie la santé des disques en arrière-plan, pour prévenir dès l'accueil.
+    pub fn check_drives(&mut self, ctx: &Context) {
+        self.drives.check(ctx);
+    }
+
     /// Aide à supprimer ces éléments, sur la page dédiée.
     pub fn unblock(&mut self, ctx: &Context, targets: Vec<PathBuf>) {
         self.blocked.open(ctx, targets);
@@ -88,6 +96,7 @@ impl App {
             Page::Startup => self.startup.refresh(),
             // Mesurer est rapide et sans danger : autant éviter un clic.
             Page::Clean if !self.clean.is_measured() => self.clean.measure(ctx),
+            Page::Drives if !self.drives.is_checked() => self.drives.check(ctx),
             Page::Uninstall if !self.uninstall.is_listed() => self.uninstall.refresh(ctx),
             Page::Leftovers if !self.leftovers.is_searched() => self.leftovers.search(ctx),
             _ => {}
@@ -115,19 +124,20 @@ impl App {
                         (Page::Disk, icon::DISK, tr!("Espace utilisé")),
                         (Page::Map, icon::MAP, tr!("Carte")),
                         (Page::Duplicates, icon::COPIES, tr!("Fichiers en double")),
-                        (Page::Blocked, icon::LOCKED, tr!("Forcer une suppression")),
                     ],
                 ),
                 (
                     tr!("Logiciels"),
                     &[
                         (Page::Uninstall, icon::UNINSTALL, tr!("Désinstaller")),
-                        (
-                            Page::Leftovers,
-                            icon::LEFTOVERS,
-                            tr!("Logiciels mal désinstallés"),
-                        ),
                         (Page::Startup, icon::POWER, tr!("Démarrage du PC")),
+                    ],
+                ),
+                (
+                    tr!("Outils"),
+                    &[
+                        (Page::Drives, icon::DRIVE, tr!("Santé des disques")),
+                        (Page::Blocked, icon::LOCKED, tr!("Forcer une suppression")),
                     ],
                 ),
             ] {
@@ -136,7 +146,10 @@ impl App {
                     ui::section(ui, section);
                 }
                 for &(page, icon, label) in pages {
-                    if ui::nav_button(ui, self.page == page, icon, label).clicked() {
+                    // Les restes sont un onglet de « Désinstaller ».
+                    let selected = self.page == page
+                        || (page == Page::Uninstall && self.page == Page::Leftovers);
+                    if ui::nav_button(ui, selected, icon, label).clicked() {
                         self.open(&ctx, page);
                     }
                 }
@@ -150,8 +163,27 @@ impl App {
         });
     }
 
-    fn cards(&self) -> [Card; 5] {
-        [
+    /// En-tête commun aux deux onglets de la page « Désinstaller ».
+    fn uninstall_tabs(&mut self, ui: &mut Ui) {
+        ui::title(
+            ui,
+            tr!("Désinstaller"),
+            tr!("Retire un logiciel, puis cherche tout ce qu'il a oublié derrière lui."),
+        );
+        let mut page = self.page;
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut page, Page::Uninstall, tr!("Logiciels installés"));
+            let label = tr!("Logiciels mal désinstallés");
+            ui.selectable_value(&mut page, Page::Leftovers, label);
+        });
+        ui.add_space(8.0);
+        if page != self.page {
+            self.open(&ui.ctx().clone(), page);
+        }
+    }
+
+    fn cards(&self) -> Vec<Card> {
+        vec![
             Card {
                 page: Page::Clean,
                 searching: tr!("Recherche des fichiers inutiles…"),
@@ -177,6 +209,14 @@ impl App {
                 headline: self.disk.headline(),
             },
             Card {
+                page: Page::Drives,
+                searching: tr!("Lecture de l'état des disques…"),
+                icon: icon::DRIVE,
+                button: tr!("Voir"),
+                busy: self.drives.busy(),
+                headline: self.drives.headline(),
+            },
+            Card {
                 page: Page::Startup,
                 searching: "",
                 icon: icon::POWER,
@@ -199,6 +239,7 @@ impl App {
         match action {
             HomeAction::AnalyzeAll => {
                 self.startup.refresh();
+                self.drives.check(ctx);
                 self.leftovers.search(ctx);
                 self.clean.measure(ctx);
                 self.duplicates.search(ctx);
@@ -230,6 +271,7 @@ impl App {
         let ctx = ui.ctx().clone();
         self.clean.poll(&ctx);
         self.disk.poll();
+        self.drives.poll();
         self.duplicates.poll();
         self.blocked.poll(&ctx);
         self.leftovers.poll(&ctx);
@@ -258,18 +300,32 @@ impl App {
             )
             .show(ui, |ui| match self.page {
                 Page::Home => {
-                    if let Some(action) = self.home.ui(ui, &self.cards()) {
+                    if let Some(alert) = self.drives.alert() {
+                        ui::notice(ui, color::danger(), &alert);
+                        if ui.button(tr!("Voir ce disque")).clicked() {
+                            self.open(&ctx, Page::Drives);
+                        }
+                        ui.add_space(8.0);
+                    }
+                    if let Some(action) = self.home.ui(ui, self.cards(), self.clean.freed()) {
                         self.home_action(&ctx, action);
                     }
                 }
                 Page::Clean => self.clean.ui(ui),
                 Page::Disk => self.disk.ui(ui),
                 Page::Map => self.disk.map_ui(ui),
+                Page::Drives => self.drives.ui(ui),
                 Page::Duplicates => self.duplicates.ui(ui),
                 Page::Blocked => self.blocked.ui(ui),
                 Page::Startup => self.startup.ui(ui),
-                Page::Uninstall => self.uninstall.ui(ui),
-                Page::Leftovers => self.leftovers.ui(ui),
+                Page::Uninstall => {
+                    self.uninstall_tabs(ui);
+                    self.uninstall.ui(ui);
+                }
+                Page::Leftovers => {
+                    self.uninstall_tabs(ui);
+                    self.leftovers.ui(ui);
+                }
                 Page::Options => {
                     let mut history = History {
                         kept: self.disk.has_history(),
@@ -582,6 +638,53 @@ mod tests {
     }
 
     #[test]
+    fn a_click_anywhere_on_the_line_ticks_it() {
+        let mut harness = open_app();
+        click(&mut harness, "Nettoyer");
+        wait_until(&mut harness, "mesure", |h| {
+            h.state().clean.is_measured() && !h.state().clean.busy()
+        });
+        let ticked = |h: &Window| h.state().clean.ticked_for_test(0);
+        let before = ticked(&harness);
+        click(&mut harness, "Restes de vos logiciels");
+        assert_eq!(ticked(&harness), !before);
+        click(&mut harness, "Restes de vos logiciels");
+        assert_eq!(ticked(&harness), before);
+    }
+
+    #[test]
+    fn home_puts_the_biggest_gain_first() {
+        use crate::views::Headline;
+        let card = |page, gain, useful| Card {
+            page,
+            icon: icon::CLEAN,
+            searching: "",
+            button: "Voir",
+            busy: false,
+            headline: Some(Headline {
+                title: String::new(),
+                detail: String::new(),
+                useful,
+                gain,
+            }),
+        };
+        let cards = vec![
+            card(Page::Leftovers, 0, false),
+            card(Page::Clean, 5, true),
+            card(Page::Duplicates, 900, true),
+        ];
+        let pages = crate::views::home::by_gain(cards);
+        let pages = pages.into_iter().map(|c| c.page);
+        assert!(pages.eq([Page::Duplicates, Page::Clean, Page::Leftovers]));
+
+        let mut harness = open_app();
+        harness.state_mut().clean.set_freed(2 << 30);
+        harness.run_steps(3);
+        assert!(is_shown(&harness, "Vous avez libéré 2,0 Go"));
+        capture(&mut harness, "accueil-libere");
+    }
+
+    #[test]
     fn every_page_is_in_the_menu() {
         let mut harness = open_app();
         capture(&mut harness, "accueil");
@@ -618,6 +721,77 @@ mod tests {
         click(&mut harness, "Désinstaller");
         wait_until(&mut harness, "liste", |h| h.state().uninstall.is_listed());
         capture(&mut harness, "desinstaller");
+    }
+
+    #[test]
+    fn drives_show_their_identity_and_warn_at_home() {
+        use crate::engine::drives::{Facts, State, example};
+        let mut harness = open_app();
+        let mut tired = example("ST2000DM008", "EXEMPLE2", 1863, &["D:"]);
+        tired.kind = "Disque dur (à plateaux)";
+        tired.connection = Some("SATA");
+        tired.facts = Some(Facts {
+            damaged: 24,
+            hours: Some(31_400),
+            celsius: Some(41),
+            ..Facts::default()
+        });
+        let mut stick = example("Ultra", "", 58, &["E:"]);
+        (stick.serial, stick.facts) = (None, None);
+        stick.kind = "Clé USB ou carte mémoire";
+        stick.connection = Some("USB");
+        let good = example("Samsung SSD 970 EVO Plus", "EXEMPLE1", 931, &["C:"]);
+        assert_eq!(good.state(), State::Good);
+        let view = &mut harness.state_mut().drives;
+        view.set_drives(vec![good, tired, stick]);
+        assert!(view.alert().is_none(), "à surveiller n'est pas une urgence");
+        click(&mut harness, "Santé des disques");
+        for text in [
+            "EXEMPLE1",
+            "Samsung",
+            "Seagate",
+            "À surveiller",
+            "État inconnu",
+        ] {
+            assert!(is_shown(&harness, text), "{text}");
+        }
+        capture(&mut harness, "disques");
+
+        let mut dying = example("CT500P3SSD8", "EXEMPLE3", 465, &["C:"]);
+        dying.facts.as_mut().unwrap().failing = true;
+        harness.state_mut().drives.set_drives(vec![dying]);
+        click(&mut harness, "Accueil");
+        assert!(harness.query_by_label_contains("CT500P3SSD8").is_some());
+        assert!(
+            is_shown(&harness, "Analyser mon PC"),
+            "rien n'est encore analysé"
+        );
+        capture(&mut harness, "accueil-alerte-disque");
+        click(&mut harness, "Voir ce disque");
+        assert!(is_shown(&harness, "À remplacer"));
+        capture(&mut harness, "disque-panne");
+    }
+
+    #[test]
+    fn a_store_app_is_removed_by_windows_after_a_warning() {
+        use crate::engine::uninstall::{Removal, Software};
+        let mut app = Software::example("Dessin Express");
+        app.removal = Removal::Package { from_store: true };
+        let mut harness = open_app();
+        let list = vec![Software::example("Montage Vidéo"), app];
+        harness.state_mut().uninstall.set_software(list);
+        click(&mut harness, "Désinstaller");
+        assert!(harness.query_by_label_contains("Microsoft Store").is_some());
+        capture(&mut harness, "desinstaller-store");
+        let buttons = harness.get_all_by_label("Désinstaller");
+        buttons.last().unwrap().click();
+        harness.run_steps(3);
+        assert!(is_shown(&harness, "Désinstaller Dessin Express ?"));
+        let warning = "n'iront pas à la Corbeille";
+        assert!(harness.query_by_label_contains(warning).is_some());
+        capture(&mut harness, "desinstaller-store-confirmation");
+        click(&mut harness, "Annuler");
+        assert!(is_shown(&harness, "Dessin Express"));
     }
 
     #[test]
@@ -689,6 +863,8 @@ mod tests {
     #[ignore]
     fn leftovers_page_searches_by_itself() {
         let mut harness = open_app();
+        harness.state_mut().uninstall.set_software(Vec::new());
+        click(&mut harness, "Désinstaller");
         click(&mut harness, "Logiciels mal désinstallés");
         wait_until(&mut harness, "recherche", |h| {
             h.state().leftovers.is_searched()
@@ -718,6 +894,8 @@ mod tests {
             .state_mut()
             .leftovers
             .set_found(vec![leftover("Dessin", false), leftover("Commun", true)]);
+        harness.state_mut().uninstall.set_software(Vec::new());
+        click(&mut harness, "Désinstaller");
         click(&mut harness, "Logiciels mal désinstallés");
         let chosen = |h: &Window| h.state().leftovers.chosen_for_test();
         assert!(chosen(&harness).is_empty(), "rien n'est coché d'avance");
@@ -739,6 +917,14 @@ mod tests {
         };
         assert_eq!(chosen(&harness).len(), expected);
 
+        // Même dans la plus petite fenêtre, le bouton du bas reste entier.
+        for width in [860.0, 1120.0] {
+            harness.set_size(vec2(width, 560.0));
+            harness.run_steps(3);
+            let button = harness.get_by_label_contains("Retirer les traces (");
+            assert!(button.rect().right() <= width, "{width}");
+            capture(&mut harness, &format!("mal-desinstalles-{width}"));
+        }
         harness
             .get_by_label_contains("Retirer les traces (")
             .click();
@@ -892,6 +1078,22 @@ mod tests {
         click(&mut harness, "Uninstall");
         assert!(is_shown(&harness, "Pixel Studio"));
         capture(&mut harness, "readme-uninstall");
+
+        use crate::engine::drives::{Facts, example};
+        let mut old = example("ST2000DM008", "SAMPLE-0002", 1863, &["D:"]);
+        old.kind = "Disque dur (à plateaux)";
+        old.connection = Some("SATA");
+        old.facts = Some(Facts {
+            damaged: 24,
+            hours: Some(31_400),
+            celsius: Some(41),
+            ..Facts::default()
+        });
+        let new = example("Samsung SSD 970 EVO Plus", "SAMPLE-0001", 931, &["C:"]);
+        harness.state_mut().drives.set_drives(vec![new, old]);
+        click(&mut harness, "Drive health");
+        assert!(is_shown(&harness, "Healthy"));
+        capture(&mut harness, "readme-drives");
 
         harness.state_mut().options.theme = ThemePreference::Light;
         harness.state_mut().apply_options(&ctx);

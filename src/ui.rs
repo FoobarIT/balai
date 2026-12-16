@@ -7,7 +7,7 @@ use crate::{lang, tr};
 use eframe::egui::{
     self, Align, Align2, Button, Color32, Context, CornerRadius, FontData, FontDefinitions,
     FontFamily, FontId, Frame, Id, Label, Layout, Response, RichText, Sense, Stroke, TextStyle,
-    Theme, Ui, vec2,
+    Theme, Ui, WidgetText, pos2, vec2,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
@@ -116,6 +116,7 @@ pub mod icon {
     pub const HOME: char = '\u{e80f}';
     pub const CLEAN: char = '\u{ea99}';
     pub const DISK: char = '\u{eb05}';
+    pub const DRIVE: char = '\u{eda2}';
     pub const MAP: char = '\u{f003}';
     pub const COPIES: char = '\u{e8c8}';
     pub const POWER: char = '\u{e7e8}';
@@ -272,8 +273,142 @@ pub fn muted(text: impl Into<String>) -> RichText {
 }
 
 pub fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
+    card_filled(ui, color::card(), content)
+}
+
+/// Zone où un clic n'importe où équivaut à cocher sa case. Renvoie `true` après ce clic ;
+/// les boutons et les cases qu'elle contient gardent les leurs.
+pub fn clickable(ui: &mut Ui, enabled: bool, content: impl FnOnce(&mut Ui, bool)) -> bool {
+    // Pas d'arrêt au clavier : la case s'en charge déjà.
+    let sense = if enabled {
+        Sense::CLICK
+    } else {
+        Sense::hover()
+    };
+    let area = ui.scope_builder(egui::UiBuilder::new().sense(sense), |ui| {
+        let hovered = enabled && ui.response().contains_pointer();
+        content(ui, hovered);
+    });
+    enabled && area.response.clicked()
+}
+
+/// Carte avec une case à cocher, cliquable en entier.
+pub fn choice_card(ui: &mut Ui, enabled: bool, content: impl FnOnce(&mut Ui)) -> bool {
+    clickable(ui, enabled, |ui, hovered| {
+        let fill = if hovered {
+            color::card_hover()
+        } else {
+            color::card()
+        };
+        card_filled(ui, fill, content);
+    })
+}
+
+/// Case à cocher bien visible, même vide.
+pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: impl Into<WidgetText>) -> Response {
+    const SIDE: f32 = 20.0;
+    const GAP: f32 = 9.0;
+    let label: WidgetText = label.into();
+    let name = label.text().to_owned();
+    let text = (!name.is_empty()).then(|| {
+        let wrap = Some(egui::TextWrapMode::Extend);
+        label.into_galley(ui, wrap, f32::INFINITY, TextStyle::Body)
+    });
+    let text_size = text.as_ref().map_or(vec2(0.0, 0.0), |t| t.size());
+    let gap = if text.is_some() { GAP } else { 0.0 };
+    let size = vec2(SIDE + gap + text_size.x, text_size.y.max(SIDE));
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        *checked = !*checked;
+        response.mark_changed();
+    }
+    let (enabled, on) = (ui.is_enabled(), *checked);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, &name));
+
+    let center = rect.left_center() + vec2(SIDE / 2.0, 0.0);
+    let square = egui::Rect::from_center_size(center, vec2(SIDE, SIDE)).shrink(1.0);
+    let painter = ui.painter();
+    if on {
+        painter.rect_filled(square, 5, color::accent());
+        let at = |x: f32, y: f32| square.min + vec2(x, y) * square.width();
+        let tick = vec![at(0.24, 0.52), at(0.43, 0.71), at(0.77, 0.31)];
+        let stroke = Stroke::new(2.2, color::on_accent());
+        painter.add(egui::Shape::line(tick, stroke));
+    } else {
+        painter.rect_filled(square, 5, color::background());
+    }
+    let edge = if on || response.hovered() || response.has_focus() {
+        color::accent()
+    } else {
+        color::muted()
+    };
+    let width = if response.has_focus() { 2.5 } else { 1.5 };
+    let stroke = Stroke::new(width, edge);
+    painter.rect_stroke(square, 5, stroke, egui::StrokeKind::Middle);
+    if let Some(text) = text {
+        let left = pos2(square.right() + GAP, rect.center().y - text.size().y / 2.0);
+        painter.galley(left, text, color::text());
+    }
+    response
+}
+
+/// Barre fixe en bas d'une page : ce qui est coché à gauche, les boutons à droite. À
+/// dessiner avant la liste, qui prend la place restante.
+pub fn action_bar(ui: &mut Ui, summary: &str, buttons: impl FnOnce(&mut Ui)) {
+    let frame = Frame::new().inner_margin(egui::Margin {
+        top: 14,
+        ..Default::default()
+    });
+    egui::Panel::bottom("actions")
+        .resizable(false)
+        .frame(frame)
+        .show(ui, |ui| {
+            let size = vec2(ui.available_width(), 40.0);
+            ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+                buttons(ui);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let summary = RichText::new(summary).size(16.0).family(semibold());
+                    ui.add(Label::new(summary).truncate());
+                });
+            });
+        });
+}
+
+/// Résumé de ce qui est coché, pour la barre du bas.
+pub fn chosen(count: u64, noun: &str) -> String {
+    if count == 0 {
+        tr!("Rien n'est coché").to_owned()
+    } else {
+        tr!("Coché : {}", count_of(count, noun))
+    }
+}
+
+/// Au centre d'une page encore vide : à quoi elle sert, et par quoi commencer.
+pub fn empty_page(
+    ui: &mut Ui,
+    image: char,
+    title: &str,
+    text: &str,
+    buttons: impl FnOnce(&mut Ui),
+) {
+    ui.add_space((ui.available_height() * 0.16).max(12.0));
+    ui.vertical_centered(|ui| {
+        ui.label(icon(image, 46.0).color(color::accent()));
+        ui.add_space(10.0);
+        ui.label(RichText::new(title).size(20.0).family(semibold()));
+        ui.add_space(2.0);
+        ui.scope(|ui| {
+            ui.set_max_width(520.0);
+            ui.label(muted(text));
+        });
+        ui.add_space(14.0);
+        buttons(ui);
+    });
+}
+
+fn card_filled<R>(ui: &mut Ui, fill: Color32, content: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
-        .fill(color::card())
+        .fill(fill)
         .stroke(Stroke::new(1.0, color::border()))
         .corner_radius(12)
         .inner_margin(16)
@@ -407,6 +542,7 @@ pub fn primary_large(label: &str) -> Button<'_> {
     Button::new(text.color(color::on_accent())).fill(color::accent())
 }
 
+/// Réservé à ce qui ne peut pas être annulé.
 pub fn danger(label: &str) -> Button<'_> {
     Button::new(
         RichText::new(label)
@@ -414,6 +550,21 @@ pub fn danger(label: &str) -> Button<'_> {
             .color(color::on_danger()),
     )
     .fill(color::danger())
+}
+
+/// Peut-on annuler ce que fait un bouton, par exemple grâce à la Corbeille ?
+#[derive(Clone, Copy, PartialEq)]
+pub enum Effect {
+    CanUndo,
+    Forever,
+}
+
+/// Violet si l'on peut revenir en arrière, rouge sinon.
+pub fn by_effect(label: &str, effect: Effect) -> Button<'_> {
+    match effect {
+        Effect::CanUndo => primary(label),
+        Effect::Forever => danger(label),
+    }
 }
 
 pub fn bar(ui: &mut Ui, width: f32, fraction: f32, tint: Color32) {
@@ -466,7 +617,13 @@ pub fn progress(ui: &mut Ui, progress: &Progress) {
 
 /// Demande de confirmation. `Some(true)` si elle est acceptée, `Some(false)` si
 /// elle est refusée, `None` tant que l'utilisateur n'a pas répondu.
-pub fn confirm(ctx: &Context, title: &str, body: &str, action: &str) -> Option<bool> {
+pub fn confirm(
+    ctx: &Context,
+    title: &str,
+    body: &str,
+    action: &str,
+    effect: Effect,
+) -> Option<bool> {
     let frame = Frame::new()
         .fill(color::card())
         .stroke(Stroke::new(1.0, color::control_hover()))
@@ -481,7 +638,7 @@ pub fn confirm(ctx: &Context, title: &str, body: &str, action: &str) -> Option<b
             ui.label(body);
             ui.add_space(14.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(danger(action)).clicked() {
+                if ui.add(by_effect(action, effect)).clicked() {
                     Some(true)
                 } else if ui.button(tr!("Annuler")).clicked() {
                     Some(false)
@@ -526,39 +683,49 @@ pub fn file_row(
     size: u64,
 ) -> bool {
     let mut changed = false;
-    row(
-        ui,
-        |ui| {
-            if ui.small_button(tr!("Voir")).clicked() {
-                reveal(path);
-            }
-            cell(
-                ui,
-                76.0,
-                RichText::new(format_size(size)).family(semibold()),
-            );
-            cell(ui, 100.0, muted(age));
-        },
-        |ui| {
-            match selected {
-                Some(selected) => changed = ui.checkbox(selected, "").changed(),
-                None => {
-                    let mut off = false;
-                    ui.add_enabled(false, egui::Checkbox::without_text(&mut off))
-                        .on_disabled_hover_text(tr!(
-                            "Fichier nécessaire à Windows ou à un logiciel"
-                        ));
+    let choice = selected.is_some();
+    let mut value = selected.as_deref().copied().unwrap_or_default();
+    let clicked = clickable(ui, choice, |ui, hovered| {
+        if hovered {
+            let size = vec2(ui.available_width(), ROW_HEIGHT);
+            let area = egui::Rect::from_min_size(ui.cursor().min, size);
+            ui.painter().rect_filled(area, 6, color::card_hover());
+        }
+        row(
+            ui,
+            |ui| {
+                if ui.small_button(tr!("Voir")).clicked() {
+                    reveal(path);
                 }
-            }
-            let full = path.display().to_string();
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let folder = places::friendly(path.parent().unwrap_or(path));
-            ui.add(Label::new(name.into_owned()).truncate())
-                .on_hover_text(full);
-            ui.add(Label::new(muted(folder).small()).truncate());
-        },
-    );
-    changed
+                cell(
+                    ui,
+                    76.0,
+                    RichText::new(format_size(size)).family(semibold()),
+                );
+                cell(ui, 100.0, muted(age));
+            },
+            |ui| {
+                let check = ui
+                    .add_enabled_ui(choice, |ui| checkbox(ui, &mut value, ""))
+                    .inner;
+                changed = check.changed();
+                check.on_disabled_hover_text(tr!("Fichier nécessaire à Windows ou à un logiciel"));
+                let full = path.display().to_string();
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let folder = places::friendly(path.parent().unwrap_or(path));
+                ui.add(Label::new(name.into_owned()).truncate())
+                    .on_hover_text(full);
+                ui.add(Label::new(muted(folder).small()).truncate());
+            },
+        );
+    });
+    if clicked {
+        value = !value;
+    }
+    if let Some(selected) = selected {
+        *selected = value;
+    }
+    changed || clicked
 }
 
 /// Choix d'une taille dans une liste.

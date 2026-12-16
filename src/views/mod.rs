@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub mod blocked;
 pub mod clean;
 pub mod disk;
+pub mod drives;
 pub mod duplicates;
 pub mod home;
 pub mod leftovers;
@@ -48,6 +49,7 @@ pub enum Page {
     Clean,
     Disk,
     Map,
+    Drives,
     Duplicates,
     Blocked,
     Startup,
@@ -62,4 +64,6 @@ pub struct Headline {
     pub detail: String,
     /// Y a-t-il quelque chose à faire ?
     pub useful: bool,
+    /// Octets à gagner : l'accueil montre le plus utile en premier.
+    pub gain: u64,
 }

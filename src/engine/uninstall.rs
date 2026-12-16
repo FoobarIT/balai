@@ -8,7 +8,7 @@
 use super::leftovers::{self, Kind, Leftover, Proof, Sources, Trace};
 use super::task::Progress;
 use super::util::{env_path, is_inside, is_protected};
-use super::{deep, places, startup, winapi};
+use super::{deep, places, startup, store, winapi};
 use crate::msg;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,8 @@ pub struct Software {
     pub removal: Removal,
     location: Option<PathBuf>,
     icon: Option<(PathBuf, i32)>,
+    /// Image d'une application du Store.
+    pub logo: Option<PathBuf>,
     key: String,
     all_users: bool,
 }
@@ -37,6 +39,8 @@ pub enum Removal {
     Command(PathBuf, String),
     /// Le désinstalleur a disparu : il faut retirer le logiciel nous-mêmes.
     Missing(PathBuf),
+    /// Application que Windows retire lui-même ; vient-elle du Microsoft Store ?
+    Package { from_store: bool },
 }
 
 /// Étape pendant laquelle la fenêtre du désinstalleur est ouverte.
@@ -49,9 +53,37 @@ pub enum Outcome {
     StillThere,
     /// Le désinstalleur ne s'est pas ouvert.
     NotStarted,
+    /// Windows n'a pas voulu retirer cette application.
+    Refused,
 }
 
-/// Logiciels installés, par ordre alphabétique.
+/// Logiciels classiques et applications du Store, par ordre alphabétique.
+pub fn everything() -> Vec<Software> {
+    let mut all = list();
+    all.extend(store::list().into_iter().map(from_package));
+    all.sort_by_key(|s| s.name.to_lowercase());
+    all
+}
+
+fn from_package(app: store::App) -> Software {
+    Software {
+        name: app.name,
+        publisher: app.publisher,
+        version: app.version,
+        size: app.size,
+        component: app.component,
+        removal: Removal::Package {
+            from_store: app.from_store,
+        },
+        location: None,
+        icon: None,
+        logo: app.logo,
+        key: app.id,
+        all_users: false,
+    }
+}
+
+/// Logiciels classiques, par ordre alphabétique.
 pub fn list() -> Vec<Software> {
     list_in(&Sources::of_this_pc())
 }
@@ -138,6 +170,7 @@ fn read(entry: &Key, id: &str, key: String, all_users: bool) -> Option<Software>
         removal,
         location,
         icon: split_icon(&text("DisplayIcon")),
+        logo: None,
         name,
         key,
         all_users,
@@ -221,6 +254,7 @@ impl Software {
             removal: Removal::Command(r"C:\absent\u.exe".into(), String::new()),
             location: None,
             icon: None,
+            logo: None,
             key: String::new(),
             all_users: false,
         }
@@ -246,11 +280,12 @@ impl Software {
     /// Chemins qui prouvent qu'un dossier sert à ce logiciel.
     fn paths(&self) -> impl Iterator<Item = &Path> {
         let program = match &self.removal {
-            Removal::Command(path, _) | Removal::Missing(path) => path.as_path(),
+            Removal::Command(path, _) | Removal::Missing(path) => Some(path.as_path()),
+            Removal::Package { .. } => None,
         };
         let icon = self.icon.as_ref().map(|(path, _)| path.as_path());
         let location = self.location.as_deref();
-        location.into_iter().chain(icon).chain([program])
+        location.into_iter().chain(icon).chain(program)
     }
 }
 
@@ -259,6 +294,14 @@ impl Software {
 ///
 /// Avec `forced`, se passe du désinstalleur : utile quand il est abîmé.
 pub fn uninstall(software: &Software, forced: bool, progress: &Progress) -> Outcome {
+    if let Removal::Package { .. } = software.removal {
+        progress.begin_stage(msg!("Désinstallation par Windows"), 0);
+        return if store::remove(&software.key) {
+            Outcome::Done(None)
+        } else {
+            Outcome::Refused
+        };
+    }
     uninstall_in(software, forced, &Sources::of_this_pc(), progress)
 }
 
@@ -409,7 +452,7 @@ fn footprint(software: &Software, forced: bool, sources: &Sources) -> Leftover {
             });
             match removal {
                 Removal::Missing(program) => Proof::Missing(program.clone()),
-                Removal::Command(..) => Proof::Forced,
+                Removal::Command(..) | Removal::Package { .. } => Proof::Forced,
             }
         }
     };
@@ -429,12 +472,13 @@ fn own_folder(software: &Software, containers: &[PathBuf]) -> Option<PathBuf> {
     let parent_of = |path: &Path| path.parent().map(Path::to_path_buf);
     let icon = software.icon.as_ref().map(|(path, _)| path.as_path());
     let program = match &software.removal {
-        Removal::Command(path, _) | Removal::Missing(path) => path.as_path(),
+        Removal::Command(path, _) | Removal::Missing(path) => Some(path.as_path()),
+        Removal::Package { .. } => None,
     };
     let candidates = [
         software.location.clone(),
         icon.and_then(parent_of),
-        parent_of(program),
+        program.and_then(parent_of),
     ];
     let shared: Vec<PathBuf> = [
         env_path("SystemRoot"),
@@ -612,7 +656,7 @@ mod tests {
             Outcome::Done(Some(left)) => *left,
             Outcome::Done(None) => panic!("aucun reste trouvé"),
             Outcome::StillThere => panic!("toujours installé"),
-            Outcome::NotStarted => panic!("désinstalleur pas lancé"),
+            Outcome::NotStarted | Outcome::Refused => panic!("désinstalleur pas lancé"),
         }
     }
 

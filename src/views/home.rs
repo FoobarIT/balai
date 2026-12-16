@@ -14,6 +14,8 @@ const LOW_SPACE: f64 = 0.10;
 pub struct HomeView {
     /// `None` si Windows refuse de lister les disques.
     disks: Option<Disks>,
+    /// « Analyser mon PC » a été demandé au moins une fois.
+    analyzed: bool,
 }
 
 /// Une des recherches lancées par « Analyser mon PC ».
@@ -38,6 +40,7 @@ impl Default for HomeView {
     fn default() -> Self {
         Self {
             disks: Disks::new_with_refreshed_list().ok(),
+            analyzed: false,
         }
     }
 }
@@ -48,19 +51,27 @@ impl HomeView {
         self.disks = Disks::new_with_refreshed_list().ok();
     }
 
-    pub fn ui(&self, ui: &mut Ui, cards: &[Card]) -> Option<HomeAction> {
+    /// `freed` : octets déjà libérés par le nettoyage.
+    pub fn ui(&mut self, ui: &mut Ui, mut cards: Vec<Card>, freed: u64) -> Option<HomeAction> {
         let mut action = None;
-        let busy = cards.iter().any(|c| c.busy);
-        let started = busy || cards.iter().any(|c| c.headline.is_some());
+        // Les disques sont vérifiés dès l'ouverture : ce n'est pas encore une analyse.
+        let busy = cards.iter().any(|c| c.busy && c.page != Page::Drives);
+        let started = self.analyzed;
+        // Pendant l'analyse, l'ordre ne bouge pas sous la souris.
+        if !busy {
+            cards = by_gain(cards);
+        }
 
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            action = hero(ui, busy, started);
+            action = hero(ui, busy && started, started, freed);
             ui.add_space(16.0);
 
             if started {
                 ui::section(ui, tr!("Résultats"));
-                for card in cards {
-                    if result_card(ui, card) {
+                for (index, card) in cards.iter().enumerate() {
+                    let gain = card.headline.as_ref().map_or(0, |h| h.gain);
+                    let first = !busy && index == 0 && gain > 0;
+                    if result_card(ui, card, first) {
                         action = Some(HomeAction::Open(card.page));
                     }
                 }
@@ -72,6 +83,9 @@ impl HomeView {
                 action = Some(HomeAction::Scan(root));
             }
         });
+        if matches!(action, Some(HomeAction::AnalyzeAll)) {
+            self.analyzed = true;
+        }
         action
     }
 
@@ -131,14 +145,30 @@ impl HomeView {
     }
 }
 
+/// Ce qui fait gagner le plus de place d'abord, ce qui est déjà en ordre à la fin.
+pub fn by_gain(mut cards: Vec<Card>) -> Vec<Card> {
+    cards.sort_by_key(|card| {
+        let headline = card.headline.as_ref();
+        let useful = headline.is_some_and(|h| h.useful);
+        (!useful, std::cmp::Reverse(headline.map_or(0, |h| h.gain)))
+    });
+    cards
+}
+
 /// Grand bandeau d'accueil, avec le bouton principal.
-fn hero(ui: &mut Ui, busy: bool, started: bool) -> Option<HomeAction> {
+fn hero(ui: &mut Ui, busy: bool, started: bool, freed: u64) -> Option<HomeAction> {
     const HEIGHT: f32 = 156.0;
     const RADIUS: f32 = 14.0;
+    let gained = tr!("Vous avez libéré {}", format_size(freed));
     let (title, detail) = if busy {
         (
             tr!("Analyse en cours…"),
             tr!("Cela peut prendre quelques minutes. Vous pouvez continuer à utiliser votre PC."),
+        )
+    } else if freed > 0 {
+        (
+            gained.as_str(),
+            tr!("De la place gagnée pour de bon, depuis l'ouverture de Balai."),
         )
     } else if started {
         (
@@ -205,7 +235,7 @@ fn hero(ui: &mut Ui, busy: bool, started: bool) -> Option<HomeAction> {
 }
 
 /// Renvoie `true` si l'utilisateur veut ouvrir la page correspondante.
-fn result_card(ui: &mut Ui, card: &Card) -> bool {
+fn result_card(ui: &mut Ui, card: &Card, first: bool) -> bool {
     let mut open = false;
     ui::card(ui, |ui| {
         ui.horizontal(|ui| {
@@ -227,6 +257,10 @@ fn result_card(ui: &mut Ui, card: &Card) -> bool {
                 return;
             };
             ui.vertical(|ui| {
+                if first {
+                    let hint = RichText::new(tr!("Commencez par là")).color(color::accent());
+                    ui.label(hint.small().family(semibold()));
+                }
                 let title = RichText::new(&headline.title).size(16.0);
                 ui.label(title.family(semibold()));
                 ui.label(muted(&headline.detail).small());

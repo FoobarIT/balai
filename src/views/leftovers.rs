@@ -85,6 +85,7 @@ impl LeftoversView {
                 tr!("Ils ne sont plus là, mais Windows en garde des traces.").into()
             },
             useful: count > 0,
+            gain: 0,
         })
     }
 
@@ -160,19 +161,13 @@ impl LeftoversView {
 
     pub fn ui(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        ui::title(
-            ui,
-            tr!("Logiciels mal désinstallés"),
-            tr!("Ces logiciels ne sont plus sur votre PC, mais Windows en garde des traces."),
-        );
+        ui.label(muted(tr!(
+            "Ces logiciels ne sont plus sur votre PC, mais Windows en garde des traces."
+        )));
+        ui.add_space(4.0);
         let idle = self.job.is_none();
         let chosen = self.chosen();
         ui.horizontal(|ui| {
-            let label = tr!("Retirer les traces ({})", chosen.len());
-            let ready = idle && !chosen.is_empty();
-            if ui.add_enabled(ready, ui::primary_large(&label)).clicked() {
-                self.confirming = true;
-            }
             let again = Button::new(tr!("Rechercher à nouveau"));
             if ui.add_enabled(idle, again).clicked() {
                 self.message = None;
@@ -202,19 +197,26 @@ impl LeftoversView {
         let admin = self.admin;
         let locked = |item: &Item| !admin && item.leftover.needs_admin();
         if self.items.iter().flatten().any(locked) {
-            ui.horizontal(|ui| {
-                ui.label(tr!(
-                    "Certaines traces concernent tous les comptes du PC : il faut \
-                     l'accord d'un administrateur."
-                ));
-                let restart = Button::new(tr!("Relancer en administrateur"));
-                if ui.add_enabled(idle, restart).clicked() && winapi::restart_as_admin() {
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
-                }
-            });
+            // L'un sous l'autre : côte à côte, ils débordent d'une petite fenêtre.
+            ui.label(tr!(
+                "Certaines traces concernent tous les comptes du PC : il faut \
+                 l'accord d'un administrateur."
+            ));
+            let restart = Button::new(tr!("Relancer en administrateur"));
+            if ui.add_enabled(idle, restart).clicked() && winapi::restart_as_admin() {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
             ui.add_space(4.0);
         }
 
+        let count = chosen.len() as u64;
+        ui::action_bar(ui, &ui::chosen(count, "logiciel"), |ui| {
+            let label = tr!("Retirer les traces ({})", count);
+            let ready = idle && count > 0;
+            if ui.add_enabled(ready, ui::primary(&label)).clicked() {
+                self.confirming = true;
+            }
+        });
         let mut deepen = None;
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             if self.items.as_ref().is_some_and(Vec::is_empty) {
@@ -235,7 +237,8 @@ impl LeftoversView {
 
         if self.confirming {
             let body = confirmation(&chosen);
-            let answer = ui::confirm(&ctx, tr!("Retirer ces traces ?"), &body, tr!("Retirer"));
+            let (title, action) = (tr!("Retirer ces traces ?"), tr!("Retirer"));
+            let answer = ui::confirm(&ctx, title, &body, action, ui::Effect::CanUndo);
             if let Some(accepted) = answer {
                 self.confirming = false;
                 if accepted {
@@ -290,7 +293,7 @@ pub(super) fn item_card(ui: &mut Ui, item: &mut Item, enabled: bool, idle: bool)
             let name = RichText::new(&leftover.name)
                 .size(16.0)
                 .family(ui::semibold());
-            ui.checkbox(&mut item.checked, name);
+            ui::checkbox(ui, &mut item.checked, name);
         });
         ui.label(muted(description(leftover)).small());
         if !leftover.drivers.is_empty() {
@@ -310,7 +313,7 @@ pub(super) fn item_card(ui: &mut Ui, item: &mut Item, enabled: bool, idle: bool)
                 } else {
                     tr!("Mettre aussi ses réglages à la Corbeille ({})", size)
                 };
-                ui.checkbox(&mut item.with_data, label).on_hover_text(tr!(
+                ui::checkbox(ui, &mut item.with_data, label).on_hover_text(tr!(
                     "Ils peuvent contenir des sauvegardes ou des préférences"
                 ));
             });
@@ -360,21 +363,27 @@ fn related_list(ui: &mut Ui, related: &[Related], picked: &mut [bool]) {
         ))
         .small(),
     );
+    let enabled = ui.is_enabled();
     for (item, picked) in related.iter().zip(picked) {
-        ui::row(
-            ui,
-            |ui| {
-                ui.label(muted(format_size(item.size)).small());
-            },
-            |ui| {
-                let path = item.path.display().to_string();
-                let name = item.path.file_name().unwrap_or_default();
-                ui.checkbox(picked, name.to_string_lossy());
-                let folder = places::friendly(item.path.parent().unwrap_or(&item.path));
-                ui.add(Label::new(muted(folder).small()).truncate())
-                    .on_hover_text(path);
-            },
-        );
+        let clicked = ui::clickable(ui, enabled, |ui, _| {
+            ui::row(
+                ui,
+                |ui| {
+                    ui.label(muted(format_size(item.size)).small());
+                },
+                |ui| {
+                    let path = item.path.display().to_string();
+                    let name = item.path.file_name().unwrap_or_default();
+                    ui::checkbox(ui, picked, name.to_string_lossy());
+                    let folder = places::friendly(item.path.parent().unwrap_or(&item.path));
+                    ui.add(Label::new(muted(folder).small()).truncate())
+                        .on_hover_text(path);
+                },
+            );
+        });
+        if clicked {
+            *picked = !*picked;
+        }
     }
 }
 

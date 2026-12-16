@@ -8,7 +8,9 @@ use crate::engine::winapi;
 use crate::lang;
 use crate::tr;
 use crate::ui::{self, color, icon, muted, semibold};
-use eframe::egui::{self, Context, RichText, ScrollArea, Ui};
+use eframe::egui::{
+    self, Align, Context, Layout, RichText, ScrollArea, Sense, Shape, Stroke, Ui, vec2,
+};
 use std::path::{Path, PathBuf};
 
 const FILES_SHOWN: usize = 3;
@@ -177,7 +179,8 @@ impl BlockedView {
         if let Some(task) = &self.job {
             ui::progress(ui, &task.progress);
         }
-        if let Some(message) = &self.message {
+        // Sans élément choisi, le message est déjà au-dessus de la zone où glisser.
+        if let Some(message) = self.message.as_ref().filter(|_| self.target.is_some()) {
             ui::notice(ui, color::accent(), message);
         }
         if !self.waiting.is_empty() && self.job.is_none() {
@@ -280,7 +283,7 @@ impl BlockedView {
         } else {
             tr!("Supprimer")
         };
-        match ui::confirm(ctx, &title, &body, action) {
+        match ui::confirm(ctx, &title, &body, action, effect_on(target)) {
             Some(true) => {
                 self.confirming = None;
                 self.accepted = true;
@@ -299,7 +302,8 @@ impl BlockedView {
         if self.accepted {
             body += tr!("\n\nLa suppression reprendra ensuite.");
         }
-        match ui::confirm(ctx, tr!("Forcer l'arrêt ?"), &body, tr!("Forcer l'arrêt")) {
+        let (title, action) = (tr!("Forcer l'arrêt ?"), tr!("Forcer l'arrêt"));
+        match ui::confirm(ctx, title, &body, action, ui::Effect::Forever) {
             Some(true) => {
                 self.forcing = Some(blocker.clone());
                 self.run(ctx, move |_| blocker.force());
@@ -314,18 +318,19 @@ impl BlockedView {
         let mut chosen = None;
         let mut again = false;
         let idle = self.job.is_none();
-        ui.add_enabled_ui(idle, |ui| {
-            ui.horizontal(|ui| {
-                let button = ui::primary(tr!("Choisir un fichier…"));
-                if ui.add(button).clicked() {
-                    chosen = ui::pick_file();
-                }
-                if ui.button(tr!("Choisir un dossier…")).clicked() {
-                    chosen = ui::pick_folder();
-                }
-                again = self.target.is_some() && ui.button(tr!("Vérifier à nouveau")).clicked();
+        if self.target.is_some() {
+            ui.add_enabled_ui(idle, |ui| {
+                ui.horizontal(|ui| {
+                    again = ui.button(tr!("Vérifier à nouveau")).clicked();
+                    if ui.button(tr!("Choisir un fichier…")).clicked() {
+                        chosen = ui::pick_file();
+                    }
+                    if ui.button(tr!("Choisir un dossier…")).clicked() {
+                        chosen = ui::pick_folder();
+                    }
+                });
             });
-        });
+        }
         if again {
             self.accepted = false;
             self.run(&ui.ctx().clone(), |_| {});
@@ -337,27 +342,85 @@ impl BlockedView {
                 !input.raw.hovered_files.is_empty(),
             )
         });
-        match &self.target {
-            _ if hovering => {
-                ui::notice(ui, color::accent(), tr!("Lâchez-le ici."));
+        if self.target.is_none() && idle {
+            if let Some(message) = &self.message {
+                ui::notice(ui, color::accent(), message);
+                ui.add_space(8.0);
             }
-            Some(_) => {}
-            // Windows interdit de glisser un fichier vers un logiciel administrateur.
-            None if winapi::is_admin() => {}
-            None => {
-                ui.label(muted(tr!(
-                    "Vous pouvez aussi glisser un fichier ou un dossier dans cette fenêtre."
-                )));
-            }
+            chosen = drop_zone(ui, hovering);
+        } else if hovering {
+            ui::notice(ui, color::accent(), tr!("Lâchez-le ici."));
         }
         ui.add_space(8.0);
         chosen.or(dropped.filter(|_| idle))
     }
 }
 
+fn effect_on(target: &Path) -> ui::Effect {
+    if is_recoverable(target) {
+        ui::Effect::CanUndo
+    } else {
+        ui::Effect::Forever
+    }
+}
+
 /// Une clé USB ou un disque réseau n'ont pas toujours de Corbeille.
 fn is_recoverable(path: &Path) -> bool {
     path.ancestors().last().is_some_and(winapi::is_fixed_drive)
+}
+
+/// Grande zone où lâcher l'élément à supprimer, ou le choisir.
+fn drop_zone(ui: &mut Ui, hovering: bool) -> Option<PathBuf> {
+    let size = vec2(ui.available_width(), 300.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (fill, tint) = if hovering {
+        (color::card_hover(), color::accent())
+    } else {
+        (color::card(), color::muted())
+    };
+    ui.painter().rect_filled(rect, 12, fill);
+    // Windows interdit de glisser un fichier vers un logiciel administrateur.
+    let can_drop = !winapi::is_admin();
+    if can_drop {
+        let edge = rect.shrink(1.0);
+        let corners = [
+            edge.left_top(),
+            edge.right_top(),
+            edge.right_bottom(),
+            edge.left_bottom(),
+            edge.left_top(),
+        ];
+        let dashes = Shape::dashed_line(&corners, Stroke::new(1.5, tint), 8.0, 6.0);
+        ui.painter().extend(dashes);
+    }
+    let mut chosen = None;
+    let layout = Layout::top_down(Align::Center);
+    ui::place(ui, rect.shrink(24.0), layout, |ui| {
+        ui.add_space(16.0);
+        ui.label(ui::icon(icon::LOCKED, 40.0).color(color::accent()));
+        ui.add_space(8.0);
+        let title = if hovering {
+            tr!("Lâchez-le ici.")
+        } else if can_drop {
+            tr!("Glissez ici ce que Windows refuse de supprimer")
+        } else {
+            tr!("Choisissez ce que Windows refuse de supprimer")
+        };
+        ui.label(RichText::new(title).size(20.0).family(semibold()));
+        ui.label(muted(tr!(
+            "Un fichier ou un dossier. Rien n'est supprimé sans votre accord."
+        )));
+        ui.add_space(14.0);
+        let button = ui::primary_large(tr!("Choisir un fichier…"));
+        if ui.add_sized(vec2(240.0, 42.0), button).clicked() {
+            chosen = ui::pick_file();
+        }
+        let button = egui::Button::new(tr!("Choisir un dossier…"));
+        if ui.add_sized(vec2(240.0, 38.0), button).clicked() {
+            chosen = ui::pick_folder();
+        }
+    });
+    chosen
 }
 
 fn name_of(path: &Path) -> String {
@@ -382,7 +445,7 @@ fn target_card(ui: &mut Ui, target: &Path, found: &Found, idle: bool) -> bool {
         ui::row(
             ui,
             |ui| {
-                let button = ui::danger(tr!("Supprimer"));
+                let button = ui::by_effect(tr!("Supprimer"), effect_on(target));
                 if found.refusal.is_none() && ui.add_enabled(idle, button).clicked() {
                     delete = true;
                 }

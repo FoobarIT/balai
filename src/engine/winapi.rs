@@ -33,7 +33,13 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, PROCESSENTRY32W,
     Process32FirstW, Process32NextW, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::IO::IO_STATUS_BLOCK;
+use windows::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
+use windows::Win32::System::Ioctl::{
+    IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_STORAGE_PREDICT_FAILURE, IOCTL_STORAGE_QUERY_PROPERTY,
+    NVMeDataTypeIdentify, NVMeDataTypeLogPage, ProtocolTypeNvme,
+    StorageAdapterProtocolSpecificProperty, StorageDeviceProperty,
+    StorageDeviceProtocolSpecificProperty, StorageDeviceSeekPenaltyProperty,
+};
 use windows::Win32::System::Services::{
     CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
     QueryServiceStatus, SC_MANAGER_CONNECT, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS,
@@ -275,6 +281,135 @@ pub fn is_fixed_drive(root: &Path) -> bool {
     let root = wide(root);
     // SAFETY : `root` finit par un zéro et vit pendant l'appel.
     unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == DRIVE_FIXED }
+}
+
+/// Réponses brutes d'un disque ; `engine::drives` les interprète.
+#[derive(Default)]
+pub struct RawDrive {
+    pub number: u32,
+    /// STORAGE_DEVICE_DESCRIPTOR.
+    pub descriptor: Vec<u8>,
+    pub size: u64,
+    /// Un bras doit-il se déplacer ? Vrai pour un disque à plateaux.
+    pub seek_penalty: Option<bool>,
+    /// Fiche d'identité d'un disque NVMe.
+    pub identity: Option<Vec<u8>>,
+    /// Journal de santé d'un disque NVMe.
+    pub nvme_health: Option<Vec<u8>>,
+    pub prediction: Option<Prediction>,
+}
+
+/// Avis du disque sur sa propre panne, et relevé SMART qui l'accompagne.
+pub struct Prediction {
+    pub failing: bool,
+    pub details: Vec<u8>,
+}
+
+/// Ouvre un disque pour l'interroger seulement, sans pouvoir lire ni changer son contenu.
+fn open_device(name: &str) -> Option<File> {
+    const SHARE_ALL: u32 = 7;
+    let mut options = std::fs::OpenOptions::new();
+    options.access_mode(0).share_mode(SHARE_ALL);
+    options.open(format!(r"\\.\{name}")).ok()
+}
+
+/// Pose une question à un disque, et renvoie au plus `size` octets de réponse.
+fn ask_device(device: &File, question: u32, input: &[u8], size: usize) -> Option<Vec<u8>> {
+    let mut answer = vec![0u8; size];
+    let mut length = 0;
+    // SAFETY : `device` reste ouvert, et les tailles annoncées sont celles des tampons.
+    unsafe {
+        DeviceIoControl(
+            HANDLE(device.as_raw_handle()),
+            question,
+            (!input.is_empty()).then_some(input.as_ptr().cast()),
+            input.len() as u32,
+            Some(answer.as_mut_ptr().cast()),
+            size as u32,
+            Some(&mut length),
+            None,
+        )
+    }
+    .ok()?;
+    answer.truncate(length as usize);
+    Some(answer)
+}
+
+/// Mots de 32 bits, tels que Windows les attend.
+fn words(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// Lit `size` octets d'information auprès d'un disque NVMe.
+fn ask_nvme(device: &File, property: i32, kind: i32, page: u32, size: usize) -> Option<Vec<u8>> {
+    // STORAGE_PROPERTY_QUERY, puis STORAGE_PROTOCOL_SPECIFIC_DATA et ses 40 octets.
+    const HEADER: usize = 8;
+    const DETAILS: u32 = 40;
+    let protocol = ProtocolTypeNvme.0 as u32;
+    let mut query = words(&[property as u32, 0, protocol, kind as u32, page, 0]);
+    query.extend(words(&[DETAILS, size as u32]));
+    // Windows veut la même taille à l'aller et au retour.
+    let total = HEADER + DETAILS as usize + size;
+    query.resize(total, 0);
+    let answer = ask_device(device, IOCTL_STORAGE_QUERY_PROPERTY, &query, total)?;
+    let offset = answer.get(HEADER + 16..HEADER + 20)?;
+    let start = HEADER + u32::from_le_bytes(offset.try_into().ok()?) as usize;
+    Some(answer.get(start..start.checked_add(size)?)?.to_vec())
+}
+
+/// Interroge les disques physiques branchés.
+pub fn raw_drives() -> Vec<RawDrive> {
+    (0..64).filter_map(raw_drive).collect()
+}
+
+fn raw_drive(number: u32) -> Option<RawDrive> {
+    let device = open_device(&format!("PhysicalDrive{number}"))?;
+    let property = |id: i32, size| {
+        let query = words(&[id as u32, 0, 0]);
+        ask_device(&device, IOCTL_STORAGE_QUERY_PROPERTY, &query, size)
+    };
+    let descriptor = property(StorageDeviceProperty.0, 1024)?;
+    // DISK_GEOMETRY_EX : la taille suit les 24 octets de DISK_GEOMETRY. Elle manque
+    // dans un lecteur de cartes vide.
+    let geometry = ask_device(&device, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, &[], 256)?;
+    let size = u64::from_le_bytes(geometry.get(24..32)?.try_into().ok()?);
+    if size == 0 {
+        return None;
+    }
+    let (about, logs) = (NVMeDataTypeIdentify.0, NVMeDataTypeLogPage.0);
+    let adapter = StorageAdapterProtocolSpecificProperty.0;
+    let itself = StorageDeviceProtocolSpecificProperty.0;
+    let prediction = ask_device(&device, IOCTL_STORAGE_PREDICT_FAILURE, &[], 516);
+    Some(RawDrive {
+        number,
+        size,
+        seek_penalty: property(StorageDeviceSeekPenaltyProperty.0, 12)
+            .and_then(|answer| Some(*answer.get(8)? != 0)),
+        identity: ask_nvme(&device, adapter, about, 1, 4096),
+        nvme_health: ask_nvme(&device, itself, logs, 2, 512),
+        prediction: prediction.and_then(|answer| {
+            Some(Prediction {
+                failing: answer.get(..4)?.iter().any(|&b| b != 0),
+                details: answer[4..].to_vec(),
+            })
+        }),
+        descriptor,
+    })
+}
+
+/// Lettres attribuées par Windows, et numéros des disques physiques derrière chacune.
+pub fn drive_letters() -> Vec<(char, Vec<u32>)> {
+    const IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: u32 = 0x56_0000;
+    ('A'..='Z')
+        .filter_map(|letter| {
+            let device = open_device(&format!("{letter}:"))?;
+            let answer = ask_device(&device, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, &[], 1024)?;
+            // VOLUME_DISK_EXTENTS : 8 octets, puis 24 par morceau de disque.
+            let parts = answer.get(8..)?.as_chunks::<24>().0.iter();
+            let disks = parts.map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]]));
+            Some((letter, disks.collect()))
+        })
+        .collect()
 }
 
 /// Exécute `work` avec COM initialisé sur ce thread.

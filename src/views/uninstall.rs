@@ -11,6 +11,7 @@ use eframe::egui::{
     self, Align, Align2, Button, ColorImage, Context, FontId, Layout, Rect, RichText, ScrollArea,
     Sense, TextEdit, TextureHandle, TextureOptions, Ui, ViewportCommand, vec2,
 };
+use std::path::Path;
 
 const ROW: f32 = 64.0;
 
@@ -93,9 +94,12 @@ impl UninstallView {
             return;
         }
         self.job = Some(Job::List(ui::spawn(ctx, |_| {
-            let list = uninstall::list().into_iter();
+            let list = uninstall::everything().into_iter();
             list.map(|software| {
-                let picture = software.picture();
+                let picture = match &software.logo {
+                    Some(logo) => app_logo(logo),
+                    None => software.picture(),
+                };
                 (software, picture)
             })
             .collect()
@@ -150,6 +154,11 @@ impl UninstallView {
                              Sinon, recommencez quand son désinstalleur a terminé.",
                             name
                         )),
+                        Outcome::Refused => Some(tr!(
+                            "Windows a refusé de retirer {}. Fermez l'application, puis \
+                             recommencez.",
+                            name
+                        )),
                         Outcome::NotStarted => Some(tr!(
                             "Le désinstalleur de {} ne s'est pas ouvert : autorisation \
                              refusée, ou fichier abîmé.",
@@ -199,11 +208,6 @@ impl UninstallView {
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
-        ui::title(
-            ui,
-            tr!("Désinstaller"),
-            tr!("Retire un logiciel, puis cherche tout ce qu'il a oublié derrière lui."),
-        );
         if let Some(message) = &self.message {
             ui::notice(ui, color::accent(), message);
             self.refused.ui(ui);
@@ -226,7 +230,7 @@ impl UninstallView {
         }
         match &self.job {
             Some(Job::Uninstall(software, task)) => {
-                waiting_card(ui, &software.name, task);
+                waiting_card(ui, software, task);
                 return;
             }
             Some(Job::Clean(task)) => {
@@ -262,8 +266,8 @@ impl UninstallView {
         ui.add_space(8.0);
         let mut close = false;
         let mut clean = false;
-        ui.horizontal(|ui| {
-            let button = ui::primary_large(tr!("Nettoyer les restes"));
+        ui::action_bar(ui, "", |ui| {
+            let button = ui::primary(tr!("Nettoyer les restes"));
             let ready = allowed && item.checked && !item.chosen().is_empty();
             clean = ui.add_enabled(ready, button).clicked();
             close = ui.button(tr!("Laisser tel quel")).clicked();
@@ -271,7 +275,6 @@ impl UninstallView {
                 restart(ui.ctx());
             }
         });
-        ui.add_space(8.0);
         let scroll = ScrollArea::vertical().auto_shrink(false);
         scroll.show(ui, |ui| item_card(ui, item, allowed, true));
         let chosen = item.chosen();
@@ -380,6 +383,21 @@ impl UninstallView {
                      avant de retirer quoi que ce soit.")
                     .to_owned()
                 }
+                Removal::Package { from_store } => {
+                    let mut text = tr!(
+                        "Windows retire l'application et tout ce qu'elle garde pour elle : \
+                         réglages, parties sauvegardées, notes… Ces données n'iront pas à la \
+                         Corbeille."
+                    )
+                    .to_owned();
+                    if *from_store {
+                        text += tr!(
+                            "\n\nVous pourrez réinstaller l'application depuis le Microsoft Store, \
+                             mais sans ces données, sauf si elle les garde aussi en ligne."
+                        );
+                    }
+                    text
+                }
                 Removal::Missing(_) => tr!("Son désinstalleur a disparu. Je cherche moi-même ses \
                      fichiers et ses traces, et je vous les montre avant de retirer quoi que ce \
                      soit.")
@@ -397,7 +415,13 @@ impl UninstallView {
                 tr!("Désinstaller {} ?", software.name)
             };
             let ctx = ui.ctx().clone();
-            if let Some(accepted) = ui::confirm(&ctx, &title, &body, tr!("Continuer")) {
+            // Les données d'une application du Store ne passent pas par la Corbeille.
+            let effect = match software.removal {
+                Removal::Package { .. } => ui::Effect::Forever,
+                _ => ui::Effect::CanUndo,
+            };
+            let answer = ui::confirm(&ctx, &title, &body, tr!("Continuer"), effect);
+            if let Some(accepted) = answer {
                 let software = self.confirming.take();
                 if let Some(software) = software.filter(|_| accepted) {
                     self.start(&ctx, software);
@@ -431,6 +455,31 @@ impl UninstallView {
     }
 }
 
+/// Image d'une application du Store. Beaucoup sont blanches sur fond transparent : sans
+/// fond, elles seraient invisibles dans le thème clair.
+fn app_logo(file: &Path) -> Option<Picture> {
+    let image = eframe::icon_data::from_png_bytes(&std::fs::read(file).ok()?).ok()?;
+    if image.width != image.height {
+        return None;
+    }
+    let mut rgba = image.rgba;
+    let pixels = rgba.as_chunks_mut::<4>().0;
+    let white = |p: &[u8; 4]| p[..3].iter().all(|&c| c > 230);
+    let drawn = pixels.iter().filter(|p| p[3] > 40);
+    if drawn.clone().all(white) && pixels.iter().any(|p| p[3] <= 40) {
+        let back = color::hero_left();
+        for pixel in pixels {
+            let share = f32::from(pixel[3]) / 255.0;
+            let front = egui::Color32::from_rgb(pixel[0], pixel[1], pixel[2]);
+            *pixel = color::mix(back, front, share).to_array();
+        }
+    }
+    Some(Picture {
+        side: image.width as usize,
+        rgba,
+    })
+}
+
 /// Programmes ouverts depuis les dossiers à retirer.
 fn open_programs(left: &leftovers::Leftover) -> Vec<String> {
     let program = left.program.iter().map(|(path, _)| path);
@@ -444,7 +493,19 @@ fn restart(ctx: &Context) {
     }
 }
 
-fn waiting_card(ui: &mut Ui, name: &str, task: &Task<Outcome>) {
+fn waiting_card(ui: &mut Ui, software: &Software, task: &Task<Outcome>) {
+    let name = &software.name;
+    if let Removal::Package { .. } = software.removal {
+        ui::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                let text = tr!("Désinstallation de {}…", name);
+                ui.label(RichText::new(text).size(17.0).family(semibold()));
+            });
+            ui.label(muted(tr!("Windows s'en occupe. Il n'y a rien à faire.")));
+        });
+        return;
+    }
     if task.progress.stage() != uninstall::WAITING {
         ui::progress(ui, &task.progress);
         return;
@@ -527,7 +588,15 @@ fn software_row(ui: &mut Ui, entry: &Entry, admin: bool) -> bool {
             ui.spacing_mut().item_spacing.y = 2.0;
             let name = RichText::new(&software.name).family(semibold());
             ui.add(egui::Label::new(name).truncate());
-            let parts = [software.publisher.as_str(), software.version.as_str()];
+            let origin = match software.removal {
+                Removal::Package { from_store: true } => "Microsoft Store",
+                _ => "",
+            };
+            let parts = [
+                software.publisher.as_str(),
+                software.version.as_str(),
+                origin,
+            ];
             let parts: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
             ui.add(egui::Label::new(muted(parts.join(" · ")).small()).truncate());
         });

@@ -6,7 +6,7 @@ use crate::engine::task::{Task, take_finished};
 use crate::engine::util::{count_of, format_age, format_size};
 use crate::engine::winapi::{self, RecycleReport};
 use crate::tr;
-use crate::ui::{self, color, muted};
+use crate::ui::{self, color, icon, muted};
 use eframe::egui::{self, Context, RichText, ScrollArea, Ui};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -101,6 +101,7 @@ impl DuplicatesView {
             },
             detail: tr!("Les mêmes fichiers, enregistrés plusieurs fois.").into(),
             useful,
+            gain: wasted,
         })
     }
 
@@ -202,6 +203,14 @@ impl DuplicatesView {
             Some(_) => {
                 ui.add_enabled_ui(idle, |ui| self.results(ui));
             }
+            None if idle => {
+                let title = tr!("Où chercher des doublons ?");
+                let text = tr!(
+                    "Choisissez un endroit en haut, puis cliquez sur « Rechercher ». Rien n'est \
+                     supprimé : vous verrez d'abord la liste."
+                );
+                ui::empty_page(ui, icon::COPIES, title, text, |_| {});
+            }
             None => {}
         }
 
@@ -216,6 +225,7 @@ impl DuplicatesView {
                 tr!("Jeter les copies en trop ?"),
                 &body,
                 tr!("Mettre à la Corbeille"),
+                ui::Effect::CanUndo,
             ) {
                 let paths = self.confirming.take().unwrap_or_default();
                 if accepted {
@@ -273,7 +283,8 @@ impl DuplicatesView {
                 &mut self.options.min_size,
                 &[KIB, 100 * KIB, MIB, 10 * MIB, 100 * MIB],
             );
-            ui.checkbox(
+            ui::checkbox(
+                ui,
                 &mut self.options.skip_technical,
                 tr!("Ignorer les fichiers de logiciels (recommandé)"),
             )
@@ -331,16 +342,23 @@ impl DuplicatesView {
                 let files = groups.iter_mut().flat_map(|g| &mut g.files);
                 files.for_each(|f| f.selected = false);
             }
-            let label = tr!("Mettre à la Corbeille ({})", format_size(selected_size));
-            if ui.add_enabled(selected > 0, ui::danger(&label)).clicked() {
-                let paths: Vec<_> = groups.iter().flat_map(Group::safe_to_delete).collect();
-                let refused = selected - paths.len();
-                self.message = (refused > 0).then(|| {
-                    tr!("Par sécurité, {} laissée en place : un fichier a changé depuis la recherche.", count_of(refused as u64, "copie"))
-                });
-                self.confirming = (!paths.is_empty()).then_some(paths);
-            }
         });
+        let mut asked = false;
+        ui::action_bar(ui, &ui::chosen(selected as u64, "copie"), |ui| {
+            let label = tr!("Mettre à la Corbeille ({})", format_size(selected_size));
+            asked = ui.add_enabled(selected > 0, ui::primary(&label)).clicked();
+        });
+        if asked {
+            let paths: Vec<_> = groups.iter().flat_map(Group::safe_to_delete).collect();
+            let refused = selected - paths.len();
+            self.message = (refused > 0).then(|| {
+                tr!(
+                    "Par sécurité, {} laissée en place : un fichier a changé depuis la recherche.",
+                    count_of(refused as u64, "copie")
+                )
+            });
+            self.confirming = (!paths.is_empty()).then_some(paths);
+        }
         ui.label(muted(tr!(
             "Le logiciel voit que ces fichiers sont identiques, pas s'ils vous sont utiles. \
              Dans le doute, gardez-les."

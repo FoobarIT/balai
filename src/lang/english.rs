@@ -7,12 +7,19 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Espace utilisé", "Disk usage"),
     ("Carte", "Map"),
     ("Fichiers en double", "Duplicate files"),
-    ("Forcer une suppression", "Force delete"),
     ("Logiciels", "Apps"),
     ("Désinstaller", "Uninstall"),
-    ("Logiciels mal désinstallés", "Leftover apps"),
     ("Démarrage du PC", "Startup apps"),
+    ("Outils", "Tools"),
+    ("Santé des disques", "Drive health"),
+    ("Forcer une suppression", "Force delete"),
     ("Options", "Settings"),
+    (
+        "Retire un logiciel, puis cherche tout ce qu'il a oublié derrière lui.",
+        "Removes an app, then looks for everything it left behind.",
+    ),
+    ("Logiciels installés", "Installed apps"),
+    ("Logiciels mal désinstallés", "Leftover apps"),
     (
         "Recherche des fichiers inutiles…",
         "Looking for unneeded files…",
@@ -24,12 +31,17 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Trier", "Sort out"),
     ("Mesure de l'espace utilisé…", "Measuring disk usage…"),
     ("Voir", "Show"),
+    (
+        "Lecture de l'état des disques…",
+        "Reading the state of your drives…",
+    ),
     ("Choisir", "Choose"),
     (
         "Recherche des logiciels mal désinstallés…",
         "Looking for leftover apps…",
     ),
     ("Voir la liste", "See the list"),
+    ("Voir ce disque", "Show this drive"),
     (
         "Dépendances JavaScript : se régénèrent avec npm install.",
         "JavaScript dependencies: npm install brings them back.",
@@ -135,6 +147,36 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Updates already downloaded. Avoid this while an update is running.",
     ),
     ("Recherche approfondie", "Deep search"),
+    (
+        "Le disque annonce lui-même qu'il risque de tomber en panne.",
+        "The drive itself reports that it may fail.",
+    ),
+    (
+        "Il n'accepte plus aucune écriture, pour protéger ce qu'il contient.",
+        "It no longer accepts any writing, to protect what it holds.",
+    ),
+    (
+        "Sa mémoire de secours, qui remplace les zones usées, est presque épuisée.",
+        "Its spare memory, which replaces worn areas, is almost used up.",
+    ),
+    (
+        "Certaines zones sont abîmées, ou n'ont pas pu être relues.",
+        "Some areas are damaged, or could not be read back.",
+    ),
+    (
+        "Il arrive au bout de la durée de vie prévue par son fabricant.",
+        "It is reaching the end of the lifespan planned by its maker.",
+    ),
+    (
+        "Il est très chaud en ce moment : vérifiez que l'air circule bien.",
+        "It is very hot right now: check that air can flow around it.",
+    ),
+    ("SSD (sans pièce mobile)", "SSD (no moving parts)"),
+    ("Carte mémoire", "Memory card"),
+    ("Disque virtuel", "Virtual drive"),
+    ("Clé USB ou carte mémoire", "USB stick or memory card"),
+    ("Disque dur (à plateaux)", "Hard disk (spinning)"),
+    ("Non précisé", "Not specified"),
     ("Recherche des fichiers", "Looking for files"),
     ("Première comparaison", "First comparison"),
     ("Comparaison du contenu", "Comparing contents"),
@@ -184,6 +226,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Analyse des dossiers", "Scanning folders"),
     ("Sécurité Windows", "Windows Security"),
     ("Désinstallation en cours", "Uninstalling"),
+    ("Désinstallation par Windows", "Windows is uninstalling it"),
     ("Préparation", "Getting ready"),
     ("moins de 24 h", "less than 24 h"),
     ("1 jour", "1 day"),
@@ -216,6 +259,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Vidéos", "Videos"),
     ("Musique", "Music"),
     ("Téléchargements", "Downloads"),
+    ("Rien n'est coché", "Nothing is selected"),
+    ("Coché : {}", "Selected: {}"),
     ("{} sur {}", "{} of {}"),
     ("Arrêt en cours…", "Stopping…"),
     ("Annuler", "Cancel"),
@@ -284,13 +329,21 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Forcer l'arrêt ?", "Force it to stop?"),
     ("Forcer l'arrêt", "Force stop"),
+    ("Vérifier à nouveau", "Check again"),
     ("Choisir un fichier…", "Choose a file…"),
     ("Choisir un dossier…", "Choose a folder…"),
-    ("Vérifier à nouveau", "Check again"),
     ("Lâchez-le ici.", "Drop it here."),
     (
-        "Vous pouvez aussi glisser un fichier ou un dossier dans cette fenêtre.",
-        "You can also drag a file or folder into this window.",
+        "Glissez ici ce que Windows refuse de supprimer",
+        "Drop here what Windows refuses to delete",
+    ),
+    (
+        "Choisissez ce que Windows refuse de supprimer",
+        "Choose what Windows refuses to delete",
+    ),
+    (
+        "Un fichier ou un dossier. Rien n'est supprimé sans votre accord.",
+        "A file or a folder. Nothing is deleted without your approval.",
     ),
     (
         "Cet élément n'existe plus, ou Windows en refuse l'accès.",
@@ -356,13 +409,14 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Des fichiers dont Windows et vos logiciels n'ont plus besoin.",
         "Files that Windows and your apps no longer need.",
     ),
-    ("Nettoyer ({})", "Clean up ({})"),
     ("Rechercher à nouveau", "Search again"),
     (
         "Nécessaire pour les catégories réservées à l'administrateur",
         "Needed for the categories reserved for administrators",
     ),
     ("Disques à nettoyer", "Drives to clean"),
+    ("Rien à enlever pour l'instant", "Nothing to remove for now"),
+    ("Nettoyer ({})", "Clean up ({})"),
     (
         "{} vont être effacés pour de bon. Vos documents, vos photos et vos mots de passe ne sont pas concernés.",
         "{} will be erased for good. Your documents, photos and passwords are not affected.",
@@ -420,9 +474,14 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Gros fichiers", "Big files"),
     ("Alertes ({})", "Alerts ({})"),
     ("Dossiers", "Folders"),
-    ("Analyser tous mes disques", "Scan all my drives"),
     ("Choisir un autre endroit…", "Choose another place…"),
     ("Refaire l'analyse", "Scan again"),
+    ("Rien n'est encore analysé", "Nothing has been scanned yet"),
+    (
+        "Balai mesure vos dossiers pour montrer ce qui prend de la place. Cela dure quelques minutes, et rien n'est supprimé.",
+        "Balai measures your folders to show what takes up space. It takes a few minutes, and nothing is deleted.",
+    ),
+    ("Analyser tous mes disques", "Scan all my drives"),
     (
         "C'est la première analyse de cet endroit. Refaites-en une dans quelques jours : vous verrez ici ce qui a grossi entre-temps.",
         "This is the first scan of this place. Scan again in a few days: you will see here what grew in the meantime.",
@@ -458,11 +517,11 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Files stored directly here",
     ),
     ("Aucun gros fichier à signaler.", "No big files to report."),
-    ("Mettre à la Corbeille ({})", "Move to the Recycle Bin ({})"),
     (
         "Cochez ceux dont vous n'avez plus besoin. À droite : leur âge et leur taille.",
         "Tick the ones you no longer need. On the right: their age and size.",
     ),
+    ("Mettre à la Corbeille ({})", "Move to the Recycle Bin ({})"),
     (
         "{} ({}) à jeter. En cas d'erreur, vous pourrez les récupérer dans la Corbeille de Windows.",
         "{} ({}) to throw away. If you make a mistake, you can get them back from the Windows Recycle Bin.",
@@ -551,6 +610,79 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Done! {} moved to the Recycle Bin. To free up the space, empty it from the Clean up page.",
     ),
     (" Échec pour {}, dont {}.", " Failed for {}, including {}."),
+    (
+        "Un disque risque de tomber en panne : {}. Copiez vos fichiers importants ailleurs dès maintenant.",
+        "A drive may be about to fail: {}. Copy your important files somewhere else now.",
+    ),
+    (
+        "Un disque risque de tomber en panne",
+        "A drive may be about to fail",
+    ),
+    ("Un disque est à surveiller", "A drive needs watching"),
+    (
+        "Vos disques ne disent rien de leur santé",
+        "Your drives do not report their health",
+    ),
+    (
+        "Vos disques sont en bonne santé",
+        "Your drives are in good health",
+    ),
+    (
+        "Marque, numéro de série, température et usure de chaque disque.",
+        "Brand, serial number, temperature and wear of each drive.",
+    ),
+    (
+        "Ce que chaque disque dit de lui-même, pour être prévenu avant une panne.",
+        "What each drive says about itself, so you are warned before it fails.",
+    ),
+    (
+        "Impossible de lire l'état des disques.",
+        "Unable to read the state of the drives.",
+    ),
+    (
+        "Un disque en bonne santé peut quand même tomber en panne sans prévenir : gardez toujours une copie de vos fichiers importants.",
+        "Even a healthy drive can fail without warning: always keep a copy of your important files.",
+    ),
+    ("Disque sans nom", "Unnamed drive"),
+    ("En bonne santé", "Healthy"),
+    ("À surveiller", "Needs watching"),
+    ("À remplacer", "Replace it"),
+    ("État inconnu", "Unknown state"),
+    (
+        "Gardez une copie de vos fichiers importants, et revenez voir de temps en temps.",
+        "Keep a copy of your important files, and check back from time to time.",
+    ),
+    (
+        "Copiez vos fichiers importants ailleurs dès maintenant, puis faites remplacer ce disque.",
+        "Copy your important files somewhere else now, then have this drive replaced.",
+    ),
+    (
+        "Ce disque ne donne pas son état de santé. C'est courant pour les clés USB et les disques externes.",
+        "This drive does not report its health. This is common for USB sticks and external drives.",
+    ),
+    ("Marque", "Brand"),
+    ("Modèle", "Model"),
+    ("Numéro de série", "Serial number"),
+    ("Copier", "Copy"),
+    (
+        "Utile pour faire jouer la garantie",
+        "Useful for a warranty claim",
+    ),
+    ("Type", "Type"),
+    ("Connexion", "Connection"),
+    ("Taille", "Size"),
+    ("Température", "Temperature"),
+    ("Usure", "Wear"),
+    (
+        "Calculée par le disque : ce qu'il a déjà écrit, comparé à ce que son fabricant a prévu",
+        "Worked out by the drive: what it has already written, compared with what its maker planned for",
+    ),
+    ("Temps allumé", "Time powered on"),
+    ("Données écrites", "Data written"),
+    ("Zones abîmées", "Damaged areas"),
+    ("Micrologiciel", "Firmware"),
+    ("{} h", "{} h"),
+    ("{} h, soit {} jours", "{} h, or {} days"),
     ("{} de fichiers en double", "{} of duplicate files"),
     ("Aucun doublon inutile", "No needless duplicates"),
     (
@@ -564,6 +696,14 @@ pub const TEXTS: &[(&str, &str)] = &[
     (
         "Aucun fichier en double ici. Tout est en ordre !",
         "No duplicate files here. All good!",
+    ),
+    (
+        "Où chercher des doublons ?",
+        "Where to look for duplicates?",
+    ),
+    (
+        "Choisissez un endroit en haut, puis cliquez sur « Rechercher ». Rien n'est supprimé : vous verrez d'abord la liste.",
+        "Choose a place above, then click “Search”. Nothing is deleted: you will see the list first.",
     ),
     (
         "{} à jeter. Un exemplaire de chaque fichier est gardé. En cas d'erreur, vous pourrez récupérer les autres dans la Corbeille de Windows.",
@@ -621,18 +761,19 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("le chemin le plus court", "the shortest path"),
     ("Résultats", "Results"),
     ("Vos disques", "Your drives"),
-    (
-        "Impossible de lire l'état des disques.",
-        "Unable to read the state of the drives.",
-    ),
     ("Disque {}", "Drive {}"),
     ("Presque plein", "Almost full"),
     ("{} libres sur {}", "{} free of {}"),
     ("Voir ce qui prend de la place", "See what takes up space"),
+    ("Vous avez libéré {}", "You freed {}"),
     ("Analyse en cours…", "Scanning…"),
     (
         "Cela peut prendre quelques minutes. Vous pouvez continuer à utiliser votre PC.",
         "This may take a few minutes. You can keep using your PC.",
+    ),
+    (
+        "De la place gagnée pour de bon, depuis l'ouverture de Balai.",
+        "Space gained for good, since you opened Balai.",
     ),
     ("Voici ce que j'ai trouvé", "Here is what I found"),
     (
@@ -650,6 +791,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Arrêter l'analyse", "Stop the scan"),
     ("Analyser mon PC", "Scan my PC"),
     ("Recherche interrompue.", "Search interrupted."),
+    ("Commencez par là", "Start here"),
     ("Aucun logiciel mal désinstallé", "No leftover apps"),
     ("1 logiciel mal désinstallé", "1 leftover app"),
     ("{} logiciels mal désinstallés", "{} leftover apps"),
@@ -665,7 +807,6 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Ces logiciels ne sont plus sur votre PC, mais Windows en garde des traces.",
         "These apps are no longer on your PC, but Windows still keeps traces of them.",
     ),
-    ("Retirer les traces ({})", "Remove the traces ({})"),
     ("Voir les sauvegardes", "See the backups"),
     (
         "Double-cliquez sur une sauvegarde pour tout remettre",
@@ -675,6 +816,7 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Certaines traces concernent tous les comptes du PC : il faut l'accord d'un administrateur.",
         "Some traces affect every account on this PC: an administrator must agree.",
     ),
+    ("Retirer les traces ({})", "Remove the traces ({})"),
     (
         "Rien à signaler : aucun logiciel mal désinstallé.",
         "Nothing to report: no leftover apps.",
@@ -882,12 +1024,12 @@ pub const TEXTS: &[(&str, &str)] = &[
         "{} is still installed. If you cancelled, that is normal. Otherwise, try again once its uninstaller has finished.",
     ),
     (
-        "Le désinstalleur de {} ne s'est pas ouvert : autorisation refusée, ou fichier abîmé.",
-        "The uninstaller for {} did not open: permission refused, or damaged file.",
+        "Windows a refusé de retirer {}. Fermez l'application, puis recommencez.",
+        "Windows refused to remove {}. Close the app, then try again.",
     ),
     (
-        "Retire un logiciel, puis cherche tout ce qu'il a oublié derrière lui.",
-        "Removes an app, then looks for everything it left behind.",
+        "Le désinstalleur de {} ne s'est pas ouvert : autorisation refusée, ou fichier abîmé.",
+        "The uninstaller for {} did not open: permission refused, or damaged file.",
     ),
     (
         "Retirer sans son désinstalleur",
@@ -912,7 +1054,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Rechercher un logiciel", "Search for an app"),
     ("Trier par", "Sort by"),
     ("Nom", "Name"),
-    ("Taille", "Size"),
     (
         " · en mode avancé : {} de plus, utiles à votre PC",
         " · in advanced mode: {} more, useful to your PC",
@@ -924,6 +1065,14 @@ pub const TEXTS: &[(&str, &str)] = &[
     (
         "1. Le désinstalleur du logiciel s'ouvre : suivez ses étapes.\n2. Je cherche ensuite ce qu'il a oublié, et je vous le montre avant de retirer quoi que ce soit.",
         "1. The app's uninstaller opens: follow its steps.\n2. I then look for what it left behind, and show it to you before removing anything.",
+    ),
+    (
+        "Windows retire l'application et tout ce qu'elle garde pour elle : réglages, parties sauvegardées, notes… Ces données n'iront pas à la Corbeille.",
+        "Windows removes the app and everything it keeps for itself: settings, saved games, notes… This data will not go to the Recycle Bin.",
+    ),
+    (
+        "\n\nVous pourrez réinstaller l'application depuis le Microsoft Store, mais sans ces données, sauf si elle les garde aussi en ligne.",
+        "\n\nYou can install the app again from the Microsoft Store, but without this data, unless it also keeps it online.",
     ),
     (
         "Son désinstalleur a disparu. Je cherche moi-même ses fichiers et ses traces, et je vous les montre avant de retirer quoi que ce soit.",
@@ -940,6 +1089,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Désinstaller {} ?", "Uninstall {}?"),
     ("Continuer", "Continue"),
     ("Désinstallation de {}…", "Uninstalling {}…"),
+    (
+        "Windows s'en occupe. Il n'y a rien à faire.",
+        "Windows is taking care of it. There is nothing to do.",
+    ),
     (
         "Suivez les étapes de sa fenêtre. Elle est peut-être derrière celle-ci.",
         "Follow the steps in its window. It may be behind this one.",

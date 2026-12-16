@@ -23,6 +23,8 @@ pub struct CleanView {
     /// Navigateurs ouverts au moment de demander confirmation.
     confirming: Option<Vec<&'static str>>,
     message: Option<String>,
+    /// Octets libérés depuis l'ouverture du logiciel.
+    freed: u64,
     admin: bool,
     advanced: bool,
 }
@@ -45,6 +47,7 @@ impl Default for CleanView {
             job: None,
             confirming: None,
             message: None,
+            freed: 0,
             admin: winapi::is_admin(),
             advanced: false,
         }
@@ -58,6 +61,20 @@ impl CleanView {
 
     pub fn busy(&self) -> bool {
         self.job.is_some()
+    }
+
+    pub fn freed(&self) -> u64 {
+        self.freed
+    }
+
+    #[cfg(test)]
+    pub fn set_freed(&mut self, bytes: u64) {
+        self.freed = bytes;
+    }
+
+    #[cfg(test)]
+    pub fn ticked_for_test(&self, index: usize) -> bool {
+        self.checked[index]
     }
 
     pub fn is_measured(&self) -> bool {
@@ -85,6 +102,7 @@ impl CleanView {
             },
             detail: tr!("Des restes laissés par Windows et vos logiciels.").into(),
             useful,
+            gain: total.bytes,
         })
     }
 
@@ -139,6 +157,7 @@ impl CleanView {
             Some(Job::Clean(task)) => match task.poll() {
                 Poll::Pending => {}
                 Poll::Done(total) => {
+                    self.freed += total.bytes;
                     self.message = Some(summary(total));
                     self.job = None;
                     self.measure(ctx);
@@ -195,20 +214,8 @@ impl CleanView {
             tr!("Des fichiers dont Windows et vos logiciels n'ont plus besoin."),
         );
 
-        let total = self.chosen_total();
         let idle = self.job.is_none();
         ui.horizontal(|ui| {
-            let label = tr!("Nettoyer ({})", format_size(total.bytes));
-            let ready = idle && total.files > 0;
-            if ui.add_enabled(ready, ui::primary_large(&label)).clicked() {
-                let browsers = |&i: &usize| self.categories[i].concerns_browsers();
-                let concerned = self.chosen().iter().any(browsers);
-                self.confirming = Some(if concerned {
-                    open_browsers()
-                } else {
-                    Vec::new()
-                });
-            }
             if ui
                 .add_enabled(idle, eframe::egui::Button::new(tr!("Rechercher à nouveau")))
                 .clicked()
@@ -235,7 +242,8 @@ impl CleanView {
             ui.horizontal(|ui| {
                 ui.label(muted(tr!("Disques à nettoyer")));
                 for (drive, on) in self.drives.iter().zip(&mut self.drive_on) {
-                    ui.add_enabled_ui(idle, |ui| ui.checkbox(on, letter(drive)));
+                    ui.add_enabled_ui(idle, |ui| ui::checkbox(ui, on, letter(drive)));
+                    ui.add_space(6.0);
                 }
             });
             ui.add_space(4.0);
@@ -250,6 +258,29 @@ impl CleanView {
             ui::notice(ui, color::accent(), message);
         }
 
+        let total = self.chosen_total();
+        let mut asked = false;
+        let summary = if !self.is_measured() {
+            String::new()
+        } else if total.files == 0 && !self.chosen().is_empty() {
+            tr!("Rien à enlever pour l'instant").to_owned()
+        } else {
+            ui::chosen(total.files, "fichier")
+        };
+        ui::action_bar(ui, &summary, |ui| {
+            let label = tr!("Nettoyer ({})", format_size(total.bytes));
+            let ready = idle && total.files > 0;
+            asked = ui.add_enabled(ready, ui::danger(&label)).clicked();
+        });
+        if asked {
+            let browsers = |&i: &usize| self.categories[i].concerns_browsers();
+            let concerned = self.chosen().iter().any(browsers);
+            self.confirming = Some(if concerned {
+                open_browsers()
+            } else {
+                Vec::new()
+            });
+        }
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for index in 0..self.categories.len() {
                 if self.visible(index) {
@@ -275,9 +306,9 @@ impl CleanView {
                     browsers.join(", ")
                 );
             }
-            if let Some(accepted) =
-                ui::confirm(&ctx, tr!("Nettoyer maintenant ?"), &body, tr!("Nettoyer"))
-            {
+            let (title, action) = (tr!("Nettoyer maintenant ?"), tr!("Nettoyer"));
+            let answer = ui::confirm(&ctx, title, &body, action, ui::Effect::Forever);
+            if let Some(accepted) = answer {
                 self.confirming = None;
                 if accepted {
                     self.clean(&ctx);
@@ -298,11 +329,11 @@ impl CleanView {
             .collect();
         let category = &self.categories[index];
         let checked = &mut self.checked[index];
-        ui::card(ui, |ui| {
+        let clicked = ui::choice_card(ui, allowed && idle, |ui| {
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(allowed && idle, |ui| {
                     let mut shown = *checked && allowed;
-                    if ui.checkbox(&mut shown, "").changed() {
+                    if ui::checkbox(ui, &mut shown, "").changed() {
                         *checked = shown;
                     }
                 });
@@ -341,6 +372,9 @@ impl CleanView {
                 });
             });
         });
+        if clicked {
+            self.checked[index] = !self.checked[index];
+        }
     }
 }
 

@@ -49,6 +49,7 @@ impl StartupView {
             },
             detail: tr!("Moins il y en a, plus votre PC s'allume vite.").into(),
             useful: active > 0,
+            gain: 0,
         })
     }
 
@@ -115,9 +116,9 @@ fn entry_card(ui: &mut Ui, entry: &mut Entry, admin: bool) -> Option<String> {
     let missing = tr!("Programme introuvable : désinstallé, ou abîmé. Cette ligne est sans effet.");
     let detail = if entry.missing { Some(missing) } else { locked };
     let mut wanted = entry.enabled;
-    ui::card(ui, |ui| {
+    let clicked = ui::choice_card(ui, locked.is_none(), |ui| {
         ui.horizontal(|ui| {
-            ui.add_enabled_ui(locked.is_none(), |ui| ui.checkbox(&mut wanted, ""));
+            ui.add_enabled_ui(locked.is_none(), |ui| ui::checkbox(ui, &mut wanted, ""));
             ui.vertical(|ui| {
                 ui.label(RichText::new(lang::text(&entry.title)).family(ui::semibold()));
                 if let Some(detail) = detail {
@@ -142,6 +143,9 @@ fn entry_card(ui: &mut Ui, entry: &mut Entry, admin: bool) -> Option<String> {
             );
         });
     });
+    if clicked {
+        wanted = !wanted;
+    }
     if wanted == entry.enabled {
         return None;
     }

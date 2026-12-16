@@ -11,7 +11,7 @@ use crate::engine::util::{
 use crate::engine::winapi::{self, RecycleReport};
 use crate::lang;
 use crate::tr;
-use crate::ui::{self, color, muted};
+use crate::ui::{self, color, icon, muted};
 use eframe::egui::{
     self, Align, Align2, Context, CornerRadius, FontId, Frame, Layout, Rect, RichText, ScrollArea,
     Sense, Slider, Ui, pos2, vec2,
@@ -214,6 +214,7 @@ impl DiskView {
                 tr!("Aucun gros fichier personnel à signaler.").into()
             },
             useful: true,
+            gain: 0,
         })
     }
 
@@ -339,15 +340,15 @@ impl DiskView {
     /// Choix de l'endroit analysé, commun aux pages Espace utilisé et Carte.
     fn source_bar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        if self.scan.is_none() && !self.busy() {
+            if let Some(message) = &self.message {
+                ui::notice(ui, color::accent(), message);
+            }
+            self.first_choice(ui);
+            return;
+        }
         ui.horizontal(|ui| {
             let idle = !self.busy();
-            if self.scan.is_none()
-                && ui
-                    .add_enabled(idle, ui::primary_large(tr!("Analyser tous mes disques")))
-                    .clicked()
-            {
-                self.start_all(&ctx);
-            }
             if ui
                 .add_enabled(idle, egui::Button::new(tr!("Choisir un autre endroit…")))
                 .clicked()
@@ -394,6 +395,27 @@ impl DiskView {
         if let Some(message) = &self.message {
             ui::notice(ui, color::accent(), message);
             self.refused.ui(ui);
+        }
+    }
+
+    /// Avant la première analyse : un seul grand bouton, au centre.
+    fn first_choice(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let title = tr!("Rien n'est encore analysé");
+        let text = tr!(
+            "Balai mesure vos dossiers pour montrer ce qui prend de la place. Cela dure quelques \
+             minutes, et rien n'est supprimé."
+        );
+        let (mut all, mut other) = (false, false);
+        ui::empty_page(ui, icon::DISK, title, text, |ui| {
+            let button = ui::primary_large(tr!("Analyser tous mes disques"));
+            all = ui.add_sized(vec2(260.0, 44.0), button).clicked();
+            other = ui.button(tr!("Choisir un autre endroit…")).clicked();
+        });
+        if all {
+            self.start_all(&ctx);
+        } else if other && let Some(root) = ui::pick_folder() {
+            self.start(&ctx, root);
         }
     }
 
@@ -645,21 +667,17 @@ impl DiskView {
             .map(|f| f.size)
             .sum();
         let busy = self.recycling.is_some() || self.scanning.is_some();
-        ui::row(
-            ui,
-            |ui| {
-                let label = tr!("Mettre à la Corbeille ({})", format_size(total));
-                let ready = !busy && !self.selected.is_empty();
-                if ui.add_enabled(ready, ui::danger(&label)).clicked() {
-                    self.confirming = true;
-                }
-            },
-            |ui| {
-                ui.label(muted(tr!(
-                    "Cochez ceux dont vous n'avez plus besoin. À droite : leur âge et leur taille."
-                )));
-            },
-        );
+        ui.label(muted(tr!(
+            "Cochez ceux dont vous n'avez plus besoin. À droite : leur âge et leur taille."
+        )));
+        let count = self.selected.len() as u64;
+        ui::action_bar(ui, &ui::chosen(count, "fichier"), |ui| {
+            let label = tr!("Mettre à la Corbeille ({})", format_size(total));
+            let ready = !busy && count > 0;
+            if ui.add_enabled(ready, ui::primary(&label)).clicked() {
+                self.confirming = true;
+            }
+        });
 
         ScrollArea::vertical().auto_shrink(false).show_rows(
             ui,
@@ -694,6 +712,7 @@ impl DiskView {
                 tr!("Mettre à la Corbeille ?"),
                 &body,
                 tr!("Mettre à la Corbeille"),
+                ui::Effect::CanUndo,
             ) {
                 self.confirming = false;
                 if accepted {
@@ -723,16 +742,15 @@ fn map_options(ui: &mut Ui, options: &mut MapOptions, links: usize) {
             .on_hover_text(tr!("Du violet au rouge, selon la place occupée"));
     });
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut options.names, tr!("Petits noms"))
+        ui::checkbox(ui, &mut options.names, tr!("Petits noms"))
             .on_hover_text(tr!("Écrit aussi le nom des petites bulles"));
         ui.add_space(10.0);
-        ui.checkbox(&mut options.links, tr!("Liens entre dossiers"))
-            .on_hover_text(tr!(
-                "Trait pointillé : un dossier qui renvoie vers un autre. Point rouge : un lien \
+        ui::checkbox(ui, &mut options.links, tr!("Liens entre dossiers")).on_hover_text(tr!(
+            "Trait pointillé : un dossier qui renvoie vers un autre. Point rouge : un lien \
                  cassé."
-            ));
+        ));
         ui.add_space(10.0);
-        ui.checkbox(&mut options.list, tr!("Liste des liens ({})", links));
+        ui::checkbox(ui, &mut options.list, tr!("Liste des liens ({})", links));
     });
 }
 
