@@ -1,0 +1,207 @@
+//! Réglages du logiciel, retrouvés d'un lancement à l'autre.
+
+use crate::engine::util::open_folder;
+use crate::engine::{leftovers, winapi};
+use crate::lang::{self, Lang};
+use crate::tr;
+use crate::ui::{self, muted, semibold};
+use eframe::egui::{Context, RichText, ScrollArea, ThemePreference, Ui};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Language {
+    /// Celle de Windows.
+    Automatic,
+    French,
+    English,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Options {
+    pub language: Language,
+    pub theme: ThemePreference,
+    /// Agrandissement de toute l'interface, en pour cent.
+    pub zoom: u32,
+    /// Affiche les réglages techniques.
+    pub advanced: bool,
+}
+
+const LANGUAGE_KEY: &str = "langue";
+const THEME_KEY: &str = "theme";
+const ZOOM_KEY: &str = "taille-du-texte";
+const ADVANCED_KEY: &str = "mode-avance";
+
+const LANGUAGES: [(Language, &str); 3] = [
+    (Language::Automatic, "auto"),
+    (Language::French, "fr"),
+    (Language::English, "en"),
+];
+const THEMES: [(ThemePreference, &str); 3] = [
+    (ThemePreference::Dark, "sombre"),
+    (ThemePreference::Light, "clair"),
+    (ThemePreference::System, "windows"),
+];
+const ZOOMS: [u32; 4] = [90, 100, 115, 130];
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            language: Language::Automatic,
+            theme: ThemePreference::Dark,
+            zoom: 100,
+            advanced: false,
+        }
+    }
+}
+
+impl Options {
+    /// Une valeur absente ou inconnue reprend sa valeur d'origine.
+    pub fn load(storage: &dyn eframe::Storage) -> Self {
+        let default = Self::default();
+        let text = |key| storage.get_string(key).unwrap_or_default();
+        let (language, theme) = (text(LANGUAGE_KEY), text(THEME_KEY));
+        let zoom = text(ZOOM_KEY).parse().ok();
+        Self {
+            language: LANGUAGES
+                .iter()
+                .find(|(_, code)| *code == language)
+                .map_or(default.language, |(value, _)| *value),
+            theme: THEMES
+                .iter()
+                .find(|(_, code)| *code == theme)
+                .map_or(default.theme, |(value, _)| *value),
+            zoom: zoom.filter(|z| ZOOMS.contains(z)).unwrap_or(default.zoom),
+            advanced: text(ADVANCED_KEY) == "oui",
+        }
+    }
+
+    pub fn save(&self, storage: &mut dyn eframe::Storage) {
+        for (value, code) in LANGUAGES {
+            if value == self.language {
+                storage.set_string(LANGUAGE_KEY, code.into());
+            }
+        }
+        for (value, code) in THEMES {
+            if value == self.theme {
+                storage.set_string(THEME_KEY, code.into());
+            }
+        }
+        storage.set_string(ZOOM_KEY, self.zoom.to_string());
+        let advanced = if self.advanced { "oui" } else { "non" };
+        storage.set_string(ADVANCED_KEY, advanced.into());
+    }
+
+    /// Met en place la langue, les couleurs et la taille.
+    pub fn apply(&self, ctx: &Context) {
+        lang::set(match self.language {
+            Language::French => Lang::French,
+            Language::English => Lang::English,
+            // Les tests cherchent des textes français, quel que soit le PC.
+            Language::Automatic if cfg!(test) || winapi::windows_speaks_french() => Lang::French,
+            Language::Automatic => Lang::English,
+        });
+        ctx.set_theme(self.theme);
+        ctx.set_zoom_factor(self.zoom as f32 / 100.0);
+    }
+
+    /// Renvoie `true` si un réglage vient de changer.
+    pub fn ui(&mut self, ui: &mut Ui) -> bool {
+        let before = *self;
+        ui::title(
+            ui,
+            tr!("Options"),
+            tr!("Vos choix sont gardés pour la prochaine fois."),
+        );
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let labels = [
+                (Language::Automatic, tr!("Comme Windows")),
+                // Chaque langue se présente dans sa propre langue.
+                (Language::French, "Français"),
+                (Language::English, "English"),
+            ];
+            choice(ui, tr!("Langue"), "", &mut self.language, &labels);
+
+            let labels = [
+                (ThemePreference::Dark, tr!("Sombres")),
+                (ThemePreference::Light, tr!("Claires")),
+                (ThemePreference::System, tr!("Comme Windows")),
+            ];
+            choice(ui, tr!("Couleurs"), "", &mut self.theme, &labels);
+
+            let labels = [
+                (90, tr!("Petit")),
+                (100, tr!("Normal")),
+                (115, tr!("Grand")),
+                (130, tr!("Très grand")),
+            ];
+            choice(ui, tr!("Taille du texte"), "", &mut self.zoom, &labels);
+
+            let help = tr!("Pour les connaisseurs. Le logiciel ajoute alors :\n\
+                 •  Nettoyer : fichiers techniques de Windows et caches de développement\n\
+                 •  Espace utilisé : alertes réglables, liste des dossiers, fichiers de logiciels\n\
+                 •  Fichiers en double : taille minimale, copie à garder, fichiers de logiciels\n\
+                 •  Désinstaller : composants utiles à d'autres logiciels\n\
+                 Vous n'en avez pas besoin pour un usage courant.");
+            let labels = [(false, tr!("Désactivé")), (true, tr!("Activé"))];
+            choice(ui, tr!("Mode avancé"), help, &mut self.advanced, &labels);
+
+            ui::card(ui, |ui| {
+                heading(ui, tr!("Sauvegardes"));
+                ui.label(muted(tr!(
+                    "Avant de modifier le registre, le logiciel garde une copie de ce qu'il \
+                     retire. Double-cliquez sur une sauvegarde pour tout remettre."
+                )));
+                ui.add_space(4.0);
+                let folder = leftovers::backup_folder().filter(|f| f.is_dir());
+                match folder {
+                    Some(folder) => {
+                        if ui.button(tr!("Voir les sauvegardes")).clicked() {
+                            open_folder(&folder);
+                        }
+                    }
+                    None => {
+                        ui.label(tr!("Aucune sauvegarde pour l'instant."));
+                    }
+                }
+            });
+            ui::card(ui, |ui| {
+                heading(ui, tr!("À propos"));
+                ui.label(tr!("Balai, version {}", env!("CARGO_PKG_VERSION")));
+                ui.label(muted(tr!(
+                    "Tout se passe sur votre PC : le logiciel n'envoie rien sur Internet."
+                )));
+                ui.label(
+                    muted(tr!(
+                        "Police Inter, libre, sous licence SIL Open Font License."
+                    ))
+                    .small(),
+                );
+            });
+        });
+        before != *self
+    }
+}
+
+fn heading(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(16.0).family(semibold()));
+}
+
+fn choice<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    title: &str,
+    help: &str,
+    value: &mut T,
+    labels: &[(T, &str)],
+) {
+    ui::card(ui, |ui| {
+        heading(ui, title);
+        if !help.is_empty() {
+            ui.label(muted(help));
+            ui.add_space(4.0);
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (candidate, label) in labels {
+                ui.selectable_value(value, *candidate, *label);
+            }
+        });
+    });
+}

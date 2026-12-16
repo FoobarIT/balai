@@ -1,0 +1,948 @@
+use super::Headline;
+use super::map::{self, Detail, MapOptions, Move, Scene, Tint};
+use crate::engine::alerts::{self, Alert, Settings};
+use crate::engine::places::{self, Action, Place};
+use crate::engine::scan::{self, Link, LinkState, Node, Scan};
+use crate::engine::task::{Poll, Task};
+use crate::engine::util::{
+    self, belongs_to_software, count_of, format_age, format_size, is_protected, reveal,
+};
+use crate::engine::winapi::{self, RecycleReport};
+use crate::lang;
+use crate::tr;
+use crate::ui::{self, color, muted};
+use eframe::egui::{
+    self, Align, Align2, Context, CornerRadius, FontId, Frame, Layout, Rect, RichText, ScrollArea,
+    Sense, Slider, Ui, pos2, vec2,
+};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+const MIB: u64 = 1 << 20;
+const GIB: u64 = 1 << 30;
+
+/// Largeur de la liste des liens, à droite de la carte.
+const LINKS_WIDTH: f32 = 270.0;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Places,
+    Alerts,
+    Folders,
+    Files,
+}
+
+pub struct DiskView {
+    drives: Vec<PathBuf>,
+    scanning: Option<Task<Option<Scan>>>,
+    recycling: Option<Task<RecycleReport>>,
+    scan: Option<Scan>,
+    settings: Settings,
+    alerts: Vec<Alert>,
+    places: Vec<Place>,
+    /// Positions, dans `big_files`, des fichiers personnels.
+    personal_files: Vec<usize>,
+    advanced: bool,
+    tab: Tab,
+    /// Dossier affiché : noms successifs depuis la racine.
+    location: Vec<String>,
+    pub map: MapOptions,
+    selected: HashSet<PathBuf>,
+    confirming: bool,
+    message: Option<String>,
+    /// L'utilisateur veut aller désinstaller des logiciels.
+    wants_uninstall: bool,
+}
+
+impl Default for DiskView {
+    fn default() -> Self {
+        Self {
+            drives: winapi::drives(),
+            scanning: None,
+            recycling: None,
+            scan: None,
+            settings: Settings::default(),
+            alerts: Vec::new(),
+            places: Vec::new(),
+            personal_files: Vec::new(),
+            advanced: false,
+            tab: Tab::Places,
+            location: Vec::new(),
+            map: MapOptions::default(),
+            selected: HashSet::new(),
+            confirming: false,
+            message: None,
+            wants_uninstall: false,
+        }
+    }
+}
+
+impl DiskView {
+    /// Analyse ce dossier ; un chemin vide désigne tous les disques.
+    pub fn start(&mut self, ctx: &Context, root: PathBuf) {
+        if let Some(previous) = &self.scanning {
+            previous.progress.cancel();
+        }
+        self.message = None;
+        let drives = self.drives.clone();
+        self.scanning = Some(ui::spawn(ctx, move |progress| {
+            if root.as_os_str().is_empty() {
+                scan::scan_all(&drives, progress)
+            } else {
+                scan::scan(&root, progress)
+            }
+        }));
+    }
+
+    /// Tous les disques internes, réunis sur la même carte.
+    pub fn start_all(&mut self, ctx: &Context) {
+        self.start(ctx, PathBuf::new());
+    }
+
+    /// Remplace l'analyse par un exemple.
+    #[cfg(test)]
+    pub fn set_scan(&mut self, tree: Node) {
+        self.scan = Some(Scan {
+            root: PathBuf::new(),
+            tree,
+            big_files: Vec::new(),
+            denied: 0,
+            links: vec![Link {
+                path: r"C:\Users\Saved games".into(),
+                target: r"D:\Games".into(),
+                state: LinkState::Active,
+                system: false,
+            }],
+        });
+        self.refresh_alerts();
+    }
+
+    #[cfg(test)]
+    pub fn set_drives(&mut self, drives: Vec<PathBuf>) {
+        self.drives = drives;
+    }
+
+    pub fn set_advanced(&mut self, advanced: bool) {
+        self.advanced = advanced;
+        // Un fichier coché puis masqué ne doit pas partir à la Corbeille.
+        self.selected.clear();
+        self.confirming = false;
+        if !advanced && matches!(self.tab, Tab::Alerts | Tab::Folders) {
+            self.tab = Tab::Places;
+        }
+    }
+
+    /// Vrai une seule fois après un clic sur « Désinstaller des logiciels ».
+    pub fn take_uninstall_request(&mut self) -> bool {
+        std::mem::take(&mut self.wants_uninstall)
+    }
+
+    pub fn busy(&self) -> bool {
+        self.scanning.is_some() || self.recycling.is_some()
+    }
+
+    pub fn cancel_search(&self) {
+        if let Some(task) = &self.scanning {
+            task.progress.cancel();
+        }
+    }
+
+    pub fn headline(&self) -> Option<Headline> {
+        let scan = self.scan.as_ref()?;
+        let biggest = self.places.first()?;
+        let files: u64 = self
+            .personal_files
+            .iter()
+            .map(|&i| scan.big_files[i].size)
+            .sum();
+        Some(Headline {
+            title: tr!(
+                "« {} » prend le plus de place : {}",
+                lang::text(&biggest.label),
+                format_size(biggest.size)
+            ),
+            detail: if files > 0 {
+                tr!(
+                    "Vos plus gros fichiers pèsent {} au total.",
+                    format_size(files)
+                )
+            } else {
+                tr!("Aucun gros fichier personnel à signaler.").into()
+            },
+            useful: true,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn set_alert_min_size(&mut self, min_size: u64) {
+        self.settings.min_size = min_size;
+        self.refresh_alerts();
+    }
+
+    pub fn poll(&mut self) {
+        if let Some(task) = &self.scanning {
+            match task.poll() {
+                Poll::Pending => {}
+                Poll::Done(result) => {
+                    if let Some(scan) = result {
+                        self.scan = Some(scan);
+                        self.location.clear();
+                        self.selected.clear();
+                        self.refresh_alerts();
+                    }
+                    self.scanning = None;
+                }
+                Poll::Crashed => {
+                    self.scanning = None;
+                    self.message = Some(tr!("Une erreur interne a interrompu l'analyse.").into());
+                }
+            }
+        }
+        if let Some(task) = &self.recycling {
+            match task.poll() {
+                Poll::Pending => {}
+                Poll::Done(report) => {
+                    self.recycling = None;
+                    self.recycled(report);
+                }
+                Poll::Crashed => {
+                    self.recycling = None;
+                    self.message =
+                        Some(tr!("Une erreur interne a interrompu la suppression.").into());
+                }
+            }
+        }
+    }
+
+    fn recycled(&mut self, report: RecycleReport) {
+        self.message = Some(recycle_summary(&report));
+        self.selected.clear();
+        if let Some(scan) = &mut self.scan {
+            scan.forget_files(&report.deleted);
+        }
+        self.refresh_alerts();
+    }
+
+    fn refresh_alerts(&mut self) {
+        let Some(scan) = &self.scan else { return };
+        self.alerts = alerts::find(&scan.root, &scan.tree, self.settings);
+        self.places = places::breakdown(scan, self.settings);
+        self.personal_files = (0..scan.big_files.len())
+            .filter(|&i| !belongs_to_software(&scan.big_files[i].path))
+            .collect();
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui) {
+        ui::title(
+            ui,
+            tr!("Espace utilisé"),
+            tr!("Où est passée la place, et ce que vous pouvez y faire."),
+        );
+
+        self.source_bar(ui);
+        let Some(scan) = &self.scan else {
+            return;
+        };
+
+        if self.advanced && scan.denied > 0 {
+            ui.label(
+                muted(tr!(
+                    "Non compté, car illisible sans droits d'administrateur : {}.",
+                    count_of(scan.denied, "dossier")
+                ))
+                .small(),
+            );
+        }
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.tab, Tab::Places, tr!("Vue d'ensemble"));
+            ui.selectable_value(&mut self.tab, Tab::Files, tr!("Gros fichiers"));
+            if self.advanced {
+                let alerts = tr!("Alertes ({})", self.alerts.len());
+                ui.selectable_value(&mut self.tab, Tab::Alerts, alerts);
+                ui.selectable_value(&mut self.tab, Tab::Folders, tr!("Dossiers"));
+            }
+        });
+        ui.add_space(4.0);
+
+        match self.tab {
+            Tab::Places => self.places_tab(ui),
+            Tab::Alerts => self.alerts_tab(ui),
+            Tab::Folders => self.folders_tab(ui),
+            Tab::Files => self.files_tab(ui),
+        }
+    }
+
+    /// Choix de l'endroit analysé, commun aux pages Espace utilisé et Carte.
+    fn source_bar(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            let idle = !self.busy();
+            if self.scan.is_none()
+                && ui
+                    .add_enabled(idle, ui::primary_large(tr!("Analyser tous mes disques")))
+                    .clicked()
+            {
+                self.start_all(&ctx);
+            }
+            if ui
+                .add_enabled(idle, egui::Button::new(tr!("Choisir un autre endroit…")))
+                .clicked()
+                && let Some(root) = rfd::FileDialog::new().pick_folder()
+            {
+                self.start(&ctx, root);
+            }
+            let root = self.scan.as_ref().map(|s| s.root.clone());
+            let partial = root.as_ref().is_some_and(|r| !r.as_os_str().is_empty());
+            if partial
+                && ui
+                    .add_enabled(idle, egui::Button::new(tr!("Tous mes disques")))
+                    .clicked()
+            {
+                self.start_all(&ctx);
+            }
+            if let Some(root) = root
+                && ui
+                    .add_enabled(idle, egui::Button::new(tr!("Refaire l'analyse")))
+                    .clicked()
+            {
+                self.start(&ctx, root);
+            }
+            if let Some(scan) = &self.scan {
+                let summary = format!(
+                    "{} ({}, {})",
+                    places::friendly(&scan.root),
+                    format_size(scan.tree.size),
+                    count_of(scan.tree.files, "fichier")
+                );
+                // Raccourci si besoin : trop long, il pousserait la page hors de la fenêtre.
+                ui.add(egui::Label::new(muted(&summary)).truncate())
+                    .on_hover_text(&summary);
+            }
+        });
+        ui.add_space(8.0);
+
+        if let Some(task) = &self.scanning {
+            ui::progress(ui, &task.progress);
+        }
+        if let Some(task) = &self.recycling {
+            ui::progress(ui, &task.progress);
+        }
+        if let Some(message) = &self.message {
+            ui::notice(ui, color::accent(), message);
+        }
+    }
+
+    fn places_tab(&mut self, ui: &mut Ui) {
+        let Some(scan) = &self.scan else { return };
+        let mut uninstall = false;
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            for place in &self.places {
+                // Le dossier anormalement gros qui explique le poids de cet endroit.
+                let culprit = self.alerts.iter().find(|a| {
+                    place.action == Action::Open
+                        && place.path != scan.root
+                        && a.path != place.path
+                        && a.path.starts_with(&place.path)
+                });
+                uninstall |= place_card(ui, place, culprit, scan.tree.size);
+            }
+        });
+        self.wants_uninstall |= uninstall;
+    }
+
+    fn alerts_tab(&mut self, ui: &mut Ui) {
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!("Signaler un dossier qui pèse au moins"));
+            changed |= ui
+                .add(
+                    Slider::new(&mut self.settings.factor, 2.0..=30.0)
+                        .step_by(1.0)
+                        .suffix(" ×"),
+                )
+                .changed();
+            ui.label(tr!("la moyenne de ses voisins, et plus de"));
+            changed |= ui::size_choice(
+                ui,
+                "alert-min",
+                &mut self.settings.min_size,
+                &[100 * MIB, 500 * MIB, GIB, 5 * GIB, 10 * GIB, 50 * GIB],
+            );
+        });
+        if changed {
+            self.refresh_alerts();
+        }
+        ui.add_space(4.0);
+        if self.alerts.is_empty() {
+            ui::notice(
+                ui,
+                color::accent(),
+                tr!("Aucun dossier disproportionné avec ces réglages."),
+            );
+            return;
+        }
+
+        let mut explore = None;
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            for alert in &self.alerts {
+                if alert_card(ui, alert) {
+                    explore = Some(alert.path.clone());
+                }
+            }
+        });
+        if let (Some(path), Some(scan)) = (explore, &self.scan)
+            && let Some(location) = scan.locate(&path)
+        {
+            self.location = location;
+            self.tab = Tab::Folders;
+        }
+    }
+
+    /// Page « Carte » : les dossiers en bulles, et les liens entre eux.
+    pub fn map_ui(&mut self, ui: &mut Ui) {
+        ui::title(
+            ui,
+            tr!("Carte"),
+            tr!("Vos dossiers en un coup d'œil. Cliquez sur une bulle pour y entrer."),
+        );
+        self.source_bar(ui);
+        let Some(scan) = &self.scan else { return };
+
+        let (node, path) = current_folder(scan, &mut self.location);
+        let options = &mut self.map;
+        // Ceux que Windows crée pour les vieux logiciels n'intéressent pas grand monde.
+        let advanced = self.advanced;
+        let links: Vec<&Link> = scan
+            .links
+            .iter()
+            .filter(|l| advanced || !l.system)
+            .filter(|l| util::is_inside(&l.path, &path) || util::is_inside(&l.target, &path))
+            .collect();
+        map_options(ui, options, links.len());
+        let go_to = breadcrumb(ui, scan, &self.location, &path);
+
+        let title = match self.location.last() {
+            Some(name) => places::folder_name(name),
+            None => match scan.root.file_name() {
+                Some(name) => name.to_string_lossy().into_owned(),
+                None => places::friendly(&scan.root),
+            },
+        };
+        let space = ui.available_rect_before_wrap();
+        let mut map_space = space;
+        let (mut pointed, mut open) = (None, None);
+        if options.list {
+            map_space.max.x -= LINKS_WIDTH + 12.0;
+            let list_space = space.with_min_x(space.right() - LINKS_WIDTH);
+            ui::place(ui, list_space, Layout::top_down(Align::LEFT), |ui| {
+                (pointed, open) = link_list(ui, scan, &links);
+            });
+        }
+        let mut moved = None;
+        ui::place(ui, map_space, Layout::top_down(Align::LEFT), |ui| {
+            let scene = Scene {
+                node,
+                title: &title,
+                path: &path,
+                can_go_up: !self.location.is_empty(),
+                options: *options,
+                links: &links,
+                focus: pointed.as_ref(),
+            };
+            moved = map::show(ui, &scene);
+        });
+
+        if let Some(depth) = go_to {
+            self.location.truncate(depth);
+        }
+        match moved {
+            Some(Move::Enter(names)) => self.location.extend(names),
+            Some(Move::Up) => {
+                self.location.pop();
+            }
+            None => {}
+        }
+        if let Some(location) = open {
+            self.location = location;
+        }
+    }
+
+    fn folders_tab(&mut self, ui: &mut Ui) {
+        let Some(scan) = &self.scan else { return };
+
+        let (node, path) = current_folder(scan, &mut self.location);
+        let go_to = breadcrumb(ui, scan, &self.location, &path);
+
+        // Un dossier est signalé s'il est en alerte, ou s'il en contient un.
+        let leads_to_alert = |dir: &Path| self.alerts.iter().any(|a| a.path.starts_with(dir));
+        let has_files = node.own_size > 0;
+        let rows = node.children.len() + usize::from(has_files);
+        if rows == 0 {
+            ui.label(muted(tr!("Dossier vide ou illisible.")));
+        }
+        let mut enter = None;
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .id_salt(&path)
+            .show_rows(ui, ui::ROW_HEIGHT, rows, |ui, range| {
+                for index in range {
+                    match node.children.get(index) {
+                        Some(child) => {
+                            let alert = leads_to_alert(&path.join(&child.name));
+                            if folder_row(ui, child, node.size, alert) {
+                                enter = Some(child.name.clone());
+                            }
+                        }
+                        None => {
+                            share_row(
+                                ui,
+                                tr!("Fichiers placés directement ici"),
+                                None,
+                                node.own_size,
+                                node.size,
+                                color::muted(),
+                                Sense::hover(),
+                            );
+                        }
+                    }
+                }
+            });
+
+        if let Some(depth) = go_to {
+            self.location.truncate(depth);
+        }
+        self.location.extend(enter);
+    }
+
+    fn files_tab(&mut self, ui: &mut Ui) {
+        let Some(scan) = &self.scan else { return };
+        let shown: Vec<usize> = if self.advanced {
+            (0..scan.big_files.len()).collect()
+        } else {
+            self.personal_files.clone()
+        };
+        if shown.is_empty() {
+            ui::notice(ui, color::accent(), tr!("Aucun gros fichier à signaler."));
+            return;
+        }
+        let total: u64 = scan
+            .big_files
+            .iter()
+            .filter(|f| self.selected.contains(&f.path))
+            .map(|f| f.size)
+            .sum();
+        let busy = self.recycling.is_some() || self.scanning.is_some();
+        ui::row(
+            ui,
+            |ui| {
+                let label = tr!("Mettre à la Corbeille ({})", format_size(total));
+                let ready = !busy && !self.selected.is_empty();
+                if ui.add_enabled(ready, ui::danger(&label)).clicked() {
+                    self.confirming = true;
+                }
+            },
+            |ui| {
+                ui.label(muted(tr!(
+                    "Cochez ceux dont vous n'avez plus besoin. À droite : leur âge et leur taille."
+                )));
+            },
+        );
+
+        ScrollArea::vertical().auto_shrink(false).show_rows(
+            ui,
+            ui::ROW_HEIGHT,
+            shown.len(),
+            |ui, range| {
+                for &index in &shown[range] {
+                    let file = &scan.big_files[index];
+                    let mut selected = self.selected.contains(&file.path);
+                    let choice = (!busy && !is_protected(&file.path)).then_some(&mut selected);
+                    let age = format_age(file.modified);
+                    if ui::file_row(ui, choice, &file.path, age, file.size) {
+                        if selected {
+                            self.selected.insert(file.path.clone());
+                        } else {
+                            self.selected.remove(&file.path);
+                        }
+                    }
+                }
+            },
+        );
+
+        if self.confirming {
+            let body = tr!(
+                "{} ({}) à jeter. En cas d'erreur, vous pourrez les récupérer dans la Corbeille de Windows.",
+                count_of(self.selected.len() as u64, "fichier"),
+                format_size(total)
+            );
+            let ctx = ui.ctx().clone();
+            if let Some(accepted) = ui::confirm(
+                &ctx,
+                tr!("Mettre à la Corbeille ?"),
+                &body,
+                tr!("Mettre à la Corbeille"),
+            ) {
+                self.confirming = false;
+                if accepted {
+                    let paths = self.selected.iter().cloned().collect();
+                    self.recycling = Some(ui::spawn(&ctx, move |p| winapi::recycle(paths, p)));
+                }
+            }
+        }
+    }
+}
+
+fn map_options(ui: &mut Ui, options: &mut MapOptions, links: usize) {
+    ui.horizontal_wrapped(|ui| {
+        ui.set_row_height(32.0);
+        ui.label(muted(tr!("Détail")));
+        for (detail, label) in [
+            (Detail::Simple, tr!("Simple")),
+            (Detail::Normal, tr!("Normal")),
+            (Detail::Full, tr!("Complet")),
+        ] {
+            ui.selectable_value(&mut options.detail, detail, label);
+        }
+        ui.add_space(10.0);
+        ui.label(muted(tr!("Couleurs")));
+        ui.selectable_value(&mut options.tint, Tint::Folder, tr!("Par dossier"));
+        ui.selectable_value(&mut options.tint, Tint::Weight, tr!("Par poids"))
+            .on_hover_text(tr!("Du violet au rouge, selon la place occupée"));
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut options.names, tr!("Petits noms"))
+            .on_hover_text(tr!("Écrit aussi le nom des petites bulles"));
+        ui.add_space(10.0);
+        ui.checkbox(&mut options.links, tr!("Liens entre dossiers"))
+            .on_hover_text(tr!(
+                "Trait pointillé : un dossier qui renvoie vers un autre. Point rouge : un lien \
+                 cassé."
+            ));
+        ui.add_space(10.0);
+        ui.checkbox(&mut options.list, tr!("Liste des liens ({})", links));
+    });
+}
+
+/// Renvoie le lien survolé, et l'endroit où l'utilisateur veut aller.
+fn link_list(ui: &mut Ui, scan: &Scan, links: &[&Link]) -> (Option<Link>, Option<Vec<String>>) {
+    /// Deux lignes de texte et une ligne de boutons.
+    const CARD: f32 = 92.0;
+    let (mut pointed, mut open) = (None, None);
+    ui.label(
+        muted(tr!(
+            "Un lien renvoie vers un autre dossier. Il ne prend pas de place."
+        ))
+        .small(),
+    );
+    if links.is_empty() {
+        ui.label(tr!("Aucun lien dans ce dossier."));
+    }
+    let scroll = ScrollArea::vertical().auto_shrink(false).id_salt("links");
+    scroll.show_rows(ui, CARD, links.len(), |ui, range| {
+        for link in &links[range] {
+            let size = vec2(ui.available_width(), CARD);
+            let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+            let fill = if response.contains_pointer() {
+                pointed = Some((*link).clone());
+                color::card_hover()
+            } else {
+                color::card()
+            };
+            ui.painter().rect_filled(rect, 10, fill);
+            let inner = rect.shrink2(vec2(12.0, 10.0));
+            ui::place(ui, inner, Layout::top_down(Align::LEFT), |ui| {
+                if let Some(location) = link_card(ui, scan, link) {
+                    open = Some(location);
+                }
+            });
+        }
+    });
+    (pointed, open)
+}
+
+/// Renvoie l'endroit de la carte où l'utilisateur veut aller.
+fn link_card(ui: &mut Ui, scan: &Scan, link: &Link) -> Option<Vec<String>> {
+    let mut open = None;
+    ui.spacing_mut().item_spacing.y = 3.0;
+    let (state, tint) = match link.state {
+        LinkState::Active => (tr!("Actif"), color::success()),
+        LinkState::Broken => (tr!("Cassé"), color::danger()),
+        LinkState::Unchecked => (tr!("Réseau, non vérifié"), color::warning()),
+    };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(state).small().color(tint));
+        let name = link.path.file_name().unwrap_or_default().to_string_lossy();
+        let name = RichText::new(name).family(ui::semibold());
+        ui.add(egui::Label::new(name).truncate())
+            .on_hover_text(link.path.display().to_string());
+    });
+    let target = muted(format!("→ {}", places::friendly(&link.target))).small();
+    ui.add(egui::Label::new(target).truncate())
+        .on_hover_text(link.target.display().to_string());
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let holder = link.path.parent().and_then(|p| scan.locate(p));
+        let button = egui::Button::new(tr!("Où il est")).small();
+        if ui
+            .add_enabled(holder.is_some(), button)
+            .on_hover_text(tr!("Montre le dossier qui contient ce lien"))
+            .on_disabled_hover_text(tr!("Ce dossier n'est pas sur la carte"))
+            .clicked()
+        {
+            open = holder;
+        }
+        let target = scan.locate(&link.target);
+        let reachable = link.state == LinkState::Active && target.is_some();
+        let button = egui::Button::new(tr!("Où il mène")).small();
+        if ui
+            .add_enabled(reachable, button)
+            .on_disabled_hover_text(tr!("Ce dossier n'est pas sur la carte"))
+            .clicked()
+        {
+            open = target;
+        }
+    });
+    open
+}
+
+/// Retrouve le dossier affiché ; s'arrête au dernier qui existe encore.
+fn current_folder<'a>(scan: &'a Scan, location: &mut Vec<String>) -> (&'a Node, PathBuf) {
+    let mut node = &scan.tree;
+    let mut path = scan.root.clone();
+    let mut depth = 0;
+    for name in location.iter() {
+        let Some(child) = node.children.iter().find(|c| c.name == *name) else {
+            break;
+        };
+        node = child;
+        path.push(name);
+        depth += 1;
+    }
+    location.truncate(depth);
+    (node, path)
+}
+
+/// Chemin du dossier affiché. Renvoie la profondeur où l'utilisateur veut remonter.
+fn breadcrumb(ui: &mut Ui, scan: &Scan, location: &[String], path: &Path) -> Option<usize> {
+    let mut go_to = None;
+    ui.horizontal_wrapped(|ui| {
+        if ui.link(places::friendly(&scan.root)).clicked() {
+            go_to = Some(0);
+        }
+        for (index, name) in location.iter().enumerate() {
+            ui.label(muted("›"));
+            if ui.link(places::folder_name(name)).clicked() {
+                go_to = Some(index + 1);
+            }
+        }
+        // « Tous mes disques » n'est pas un vrai dossier.
+        let real = !path.as_os_str().is_empty();
+        if real && ui.small_button(tr!("Ouvrir")).clicked() {
+            reveal(path);
+        }
+    });
+    go_to
+}
+
+/// Renvoie `true` si l'utilisateur veut désinstaller des logiciels.
+fn place_card(ui: &mut Ui, place: &Place, culprit: Option<&Alert>, total: u64) -> bool {
+    let mut uninstall = false;
+    let tint = if place.unusual {
+        color::warning()
+    } else {
+        color::accent()
+    };
+    let share = place.size as f32 / total.max(1) as f32;
+    ui::card(ui, |ui| {
+        ui::row(
+            ui,
+            |ui| {
+                ui.label(
+                    RichText::new(format_size(place.size))
+                        .size(18.0)
+                        .family(ui::semibold()),
+                );
+                match place.action {
+                    Action::Open => {
+                        if ui.button(tr!("Ouvrir")).clicked() {
+                            util::open_folder(&place.path);
+                        }
+                    }
+                    Action::Uninstall => {
+                        uninstall = ui.button(tr!("Désinstaller des logiciels")).clicked();
+                    }
+                    Action::Nothing => {}
+                }
+            },
+            |ui| {
+                ui.label(
+                    RichText::new(lang::text(&place.label))
+                        .size(17.0)
+                        .family(ui::semibold()),
+                );
+                if place.unusual {
+                    ui.label(
+                        RichText::new(tr!("bien plus gros que le reste")).color(color::warning()),
+                    );
+                }
+            },
+        );
+        ui::bar(ui, ui.available_width(), share, tint);
+        if !place.advice.is_empty() {
+            ui.label(muted(lang::text(place.advice)));
+        }
+        if let Some(alert) = culprit {
+            ui.label(tr!(
+                "Surtout dans : {} ({})",
+                places::friendly(&alert.path),
+                format_size(alert.size)
+            ));
+        }
+    });
+    uninstall
+}
+
+/// Renvoie `true` si l'utilisateur veut explorer ce dossier.
+fn alert_card(ui: &mut Ui, alert: &Alert) -> bool {
+    let tint = if alert.is_critical() {
+        color::danger()
+    } else {
+        color::warning()
+    };
+    let mut explore = false;
+    let response = Frame::new()
+        .fill(color::card())
+        .corner_radius(8)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui::row(
+                ui,
+                |ui| {
+                    if ui.button(tr!("Explorer")).clicked() {
+                        explore = true;
+                    }
+                    ui.label(RichText::new(format_size(alert.size)).size(18.0).family(ui::semibold()).color(tint));
+                },
+                |ui| {
+                    let path = alert.path.display().to_string();
+                    ui.add(egui::Label::new(RichText::new(&path).family(ui::semibold())).truncate())
+                        .on_hover_text(&path);
+                },
+            );
+            ui.label(muted(tr!("« {} » pèse {} × la moyenne de ses {} voisins. Ce dossier occupe {} % de l'espace analysé.", alert.flagged, ratio_text(alert.ratio), alert.neighbours, format!("{:.0}", alert.share * 100.0))));
+            if is_protected(&alert.path) {
+                ui.label(RichText::new(tr!("Dossier système : ne pas le supprimer à la main.")).color(color::warning()));
+            } else if let Some(hint) = alert.hint {
+                ui.label(lang::text(hint));
+            }
+        })
+        .response;
+    // Liseré de gravité.
+    let strip = Rect::from_min_size(response.rect.min, vec2(4.0, response.rect.height()));
+    let radius = CornerRadius {
+        nw: 8,
+        sw: 8,
+        ne: 0,
+        se: 0,
+    };
+    ui.painter().rect_filled(strip, radius, tint);
+    explore
+}
+
+fn ratio_text(ratio: f64) -> String {
+    if ratio >= 1000.0 {
+        tr!("plus de 1000").into()
+    } else {
+        format!("{ratio:.0}")
+    }
+}
+
+fn folder_row(ui: &mut Ui, node: &Node, parent_size: u64, alert: bool) -> bool {
+    let tint = if alert {
+        color::warning()
+    } else {
+        color::accent()
+    };
+    let files = Some(node.files);
+    share_row(
+        ui,
+        &node.name,
+        files,
+        node.size,
+        parent_size,
+        tint,
+        Sense::click(),
+    )
+}
+
+/// Ligne peinte à la main : nom, part du parent, nombre de fichiers, taille.
+/// Renvoie `true` si la ligne a été cliquée.
+fn share_row(
+    ui: &mut Ui,
+    name: &str,
+    files: Option<u64>,
+    size: u64,
+    parent_size: u64,
+    tint: egui::Color32,
+    sense: Sense,
+) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ui::ROW_HEIGHT), sense);
+    if response.hovered() && sense.senses_click() {
+        ui.painter().rect_filled(rect, 6, color::card());
+    }
+    let y = rect.center().y;
+    let share = size as f32 / parent_size.max(1) as f32;
+    let font = FontId::proportional(14.0);
+    let right = rect.right() - 10.0;
+    let text = |x: f32, anchor: Align2, text: String, color| {
+        ui.painter()
+            .text(pos2(x, y), anchor, text, font.clone(), color);
+    };
+    text(
+        right,
+        Align2::RIGHT_CENTER,
+        format_size(size),
+        color::text(),
+    );
+    if let Some(files) = files {
+        let label = count_of(files, "fichier");
+        text(right - 90.0, Align2::RIGHT_CENTER, label, color::muted());
+    }
+    text(
+        right - 220.0,
+        Align2::RIGHT_CENTER,
+        format!("{:.0} %", share * 100.0),
+        color::muted(),
+    );
+    let bar = Rect::from_min_size(pos2(right - 440.0, y - 4.0), vec2(170.0, 8.0));
+    ui::paint_bar(ui, bar, share, tint);
+
+    let name_area = Rect::from_min_max(rect.min, pos2(bar.left() - 12.0, rect.bottom()));
+    ui.painter()
+        .with_clip_rect(name_area.intersect(ui.clip_rect()))
+        .text(
+            pos2(rect.left() + 8.0, y),
+            Align2::LEFT_CENTER,
+            name,
+            font.clone(),
+            color::text(),
+        );
+    response.on_hover_text(name).clicked()
+}
+
+pub fn recycle_summary(report: &RecycleReport) -> String {
+    let mut text = tr!(
+        "C'est fait ! {} dans la Corbeille. Pour libérer la place, videz-la depuis la page Nettoyer.",
+        count_of(report.deleted.len() as u64, "fichier")
+    );
+    if let Some(first) = report.failed.first() {
+        text += &tr!(
+            " Échec pour {}, dont {}.",
+            count_of(report.failed.len() as u64, "fichier"),
+            first.display()
+        );
+    }
+    text
+}

@@ -1,0 +1,562 @@
+//! Thème et composants partagés par les pages.
+
+use crate::engine::places;
+use crate::engine::task::{Progress, Task};
+use crate::engine::util::{count_of, env_path, format_size, reveal};
+use crate::{lang, tr};
+use eframe::egui::{
+    self, Align, Align2, Button, Color32, Context, CornerRadius, FontData, FontDefinitions,
+    FontFamily, FontId, Frame, Id, Label, Layout, Response, RichText, Sense, Stroke, TextStyle,
+    Theme, Ui, vec2,
+};
+use std::path::Path;
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::Duration;
+
+pub mod color {
+    use eframe::egui::{Color32, Context, Theme};
+    use std::cell::Cell;
+
+    thread_local! {
+        static LIGHT: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn is_light() -> bool {
+        LIGHT.get()
+    }
+
+    /// Suit le thème choisi. À appeler avant de dessiner.
+    pub fn follow(ctx: &Context) {
+        use_theme(ctx.theme());
+    }
+
+    pub(super) fn use_theme(theme: Theme) {
+        LIGHT.set(theme == Theme::Light);
+    }
+
+    /// Nom, couleur en sombre, couleur en clair.
+    macro_rules! palette {
+        ($($name:ident $dark:tt $light:tt)*) => {
+            $(pub fn $name() -> Color32 {
+                let (red, green, blue) = if is_light() { $light } else { $dark };
+                Color32::from_rgb(red, green, blue)
+            })*
+        };
+    }
+
+    palette! {
+        sidebar (12, 13, 18) (235, 237, 246)
+        background (18, 19, 26) (247, 248, 252)
+        card (27, 29, 39) (255, 255, 255)
+        card_hover (34, 37, 50) (239, 241, 251)
+        border (40, 43, 57) (220, 223, 235)
+        control (43, 46, 61) (225, 228, 241)
+        control_hover (57, 61, 80) (208, 213, 233)
+        text (236, 238, 246) (24, 27, 42)
+        muted (152, 157, 178) (90, 96, 120)
+        accent (130, 152, 255) (74, 88, 212)
+        on_accent (12, 16, 40) (255, 255, 255)
+        success (82, 211, 162) (16, 124, 84)
+        warning (246, 185, 89) (146, 88, 0)
+        danger (248, 113, 122) (196, 38, 54)
+        on_danger (0, 0, 0) (255, 255, 255)
+        link (86, 214, 232) (0, 116, 144)
+        hero_left (55, 66, 170) (66, 78, 196)
+        hero_right (118, 62, 166) (134, 72, 186)
+        hero_text (220, 223, 250) (228, 230, 252)
+    }
+
+    /// Couleurs des branches de la vue en bulles, autour du violet du logo.
+    pub fn branch(index: usize) -> Color32 {
+        const DARK: [(u8, u8, u8); 8] = [
+            (130, 152, 255),
+            (236, 128, 196),
+            (92, 200, 222),
+            (246, 185, 89),
+            (180, 134, 255),
+            (82, 211, 162),
+            (250, 142, 122),
+            (104, 176, 255),
+        ];
+        const LIGHT: [(u8, u8, u8); 8] = [
+            (74, 88, 212),
+            (190, 58, 142),
+            (12, 128, 152),
+            (176, 108, 0),
+            (124, 68, 208),
+            (16, 134, 90),
+            (206, 76, 52),
+            (28, 112, 204),
+        ];
+        let colors = if is_light() { LIGHT } else { DARK };
+        let (red, green, blue) = colors[index % colors.len()];
+        Color32::from_rgb(red, green, blue)
+    }
+
+    /// Du violet au rouge, selon la part occupée (de 0 à 1).
+    pub fn weight(share: f32) -> Color32 {
+        // Par le rose : un mélange direct de bleu et de jaune serait gris.
+        let pink = branch(1);
+        if share < 0.15 {
+            mix(accent(), pink, share.max(0.0) / 0.15)
+        } else {
+            mix(pink, danger(), ((share - 0.15) / 0.25).min(1.0))
+        }
+    }
+
+    /// Mélange opaque : `share` de `b` dans `a`.
+    pub fn mix(a: Color32, b: Color32, share: f32) -> Color32 {
+        let part = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * share) as u8;
+        Color32::from_rgb(part(a.r(), b.r()), part(a.g(), b.g()), part(a.b(), b.b()))
+    }
+}
+
+/// Dessins de la police d'icônes de Windows, présents dans Windows 10 et 11.
+pub mod icon {
+    pub const HOME: char = '\u{e80f}';
+    pub const CLEAN: char = '\u{ea99}';
+    pub const DISK: char = '\u{eb05}';
+    pub const MAP: char = '\u{f003}';
+    pub const COPIES: char = '\u{e8c8}';
+    pub const POWER: char = '\u{e7e8}';
+    pub const UNINSTALL: char = '\u{e74d}';
+    pub const LEFTOVERS: char = '\u{ea86}';
+    pub const SEARCH: char = '\u{e721}';
+    pub const OPTIONS: char = '\u{e713}';
+    pub const DONE: char = '\u{e73e}';
+}
+
+/// Police semi-grasse, pour les titres.
+pub fn semibold() -> FontFamily {
+    FontFamily::Name("semibold".into())
+}
+
+fn icons() -> FontFamily {
+    FontFamily::Name("icons".into())
+}
+
+pub fn icon(icon: char, size: f32) -> RichText {
+    RichText::new(icon).size(size).family(icons())
+}
+
+/// Inter, police libre fournie avec le logiciel. Les caractères qu'elle n'a pas, et
+/// les icônes, viennent des polices de Windows.
+fn fonts() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    let folder = env_path("SystemRoot").unwrap_or_default().join("Fonts");
+    for (family, files) in [
+        (FontFamily::Proportional, &["segoeui.ttf"][..]),
+        (semibold(), &["seguisb.ttf", "segoeui.ttf"]),
+        (icons(), &["SegoeIcons.ttf", "segmdl2.ttf"]),
+    ] {
+        let mut names = fallback.clone();
+        let font = files
+            .iter()
+            .find_map(|file| Some((*file, std::fs::read(folder.join(file)).ok()?)));
+        if let Some((name, bytes)) = font {
+            let data = FontData::from_owned(bytes);
+            fonts.font_data.insert(name.into(), data.into());
+            names.insert(0, name.into());
+        }
+        let inter: Option<(&str, &'static [u8])> = match &family {
+            FontFamily::Proportional => {
+                Some(("Inter", include_bytes!("../assets/fonts/Inter-Regular.ttf")))
+            }
+            family if *family == semibold() => Some((
+                "Inter-SemiBold",
+                include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+            )),
+            _ => None,
+        };
+        if let Some((name, bytes)) = inter {
+            let data = FontData::from_static(bytes);
+            fonts.font_data.insert(name.into(), data.into());
+            names.insert(0, name.into());
+        }
+        fonts.families.insert(family, names);
+    }
+    fonts
+}
+
+#[cfg(test)]
+pub fn theme_ready(ctx: &Context) -> bool {
+    ctx.fonts(|fonts| fonts.definitions().families.contains_key(&semibold()))
+}
+
+pub const ROW_HEIGHT: f32 = 28.0;
+
+pub fn apply_theme(ctx: &Context) {
+    ctx.set_fonts(fonts());
+    for theme in [Theme::Dark, Theme::Light] {
+        color::use_theme(theme);
+        ctx.style_mut_of(theme, set_style);
+    }
+    color::follow(ctx);
+}
+
+fn set_style(style: &mut egui::Style) {
+    {
+        style.spacing.item_spacing = vec2(8.0, 6.0);
+        style.spacing.button_padding = vec2(14.0, 7.0);
+        for (text_style, size) in [
+            (TextStyle::Small, 13.5),
+            (TextStyle::Body, 15.0),
+            (TextStyle::Button, 15.0),
+        ] {
+            style
+                .text_styles
+                .insert(text_style, FontId::proportional(size));
+        }
+        // Les libellés ne sont pas des champs de texte.
+        style.interaction.selectable_labels = false;
+
+        let visuals = &mut style.visuals;
+        visuals.panel_fill = color::background();
+        visuals.window_fill = color::card();
+        visuals.window_stroke = Stroke::new(1.0, color::control());
+        visuals.extreme_bg_color = color::sidebar();
+        visuals.selection.bg_fill = color::accent().gamma_multiply(0.45);
+        visuals.selection.stroke = Stroke::new(1.0, color::text());
+        visuals.hyperlink_color = color::accent();
+
+        let widgets = &mut visuals.widgets;
+        for (state, fill) in [
+            (&mut widgets.inactive, color::control()),
+            (&mut widgets.hovered, color::control_hover()),
+            (&mut widgets.active, color::control_hover()),
+            (&mut widgets.open, color::control_hover()),
+        ] {
+            state.bg_fill = fill;
+            state.weak_bg_fill = fill;
+            state.bg_stroke = Stroke::NONE;
+            state.fg_stroke = Stroke::new(1.0, color::text());
+            state.corner_radius = CornerRadius::same(8);
+        }
+        widgets.noninteractive.fg_stroke = Stroke::new(1.0, color::text());
+        widgets.noninteractive.bg_stroke = Stroke::new(1.0, color::control());
+    }
+}
+
+/// Lance un travail en arrière-plan qui réveille l'interface à la fin.
+pub fn spawn<T: Send + 'static>(
+    ctx: &Context,
+    work: impl FnOnce(&Progress) -> T + Send + 'static,
+) -> Task<T> {
+    let ctx = ctx.clone();
+    Task::spawn(move || ctx.request_repaint(), work)
+}
+
+pub fn title(ui: &mut Ui, title: &str, subtitle: &str) {
+    ui.label(RichText::new(title).size(28.0).family(semibold()));
+    ui.label(muted(subtitle));
+    ui.add_space(14.0);
+}
+
+pub fn muted(text: impl Into<String>) -> RichText {
+    RichText::new(text).color(color::muted())
+}
+
+pub fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
+    Frame::new()
+        .fill(color::card())
+        .stroke(Stroke::new(1.0, color::border()))
+        .corner_radius(12)
+        .inner_margin(16)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            content(ui)
+        })
+        .inner
+}
+
+/// Bandeau d'information ou d'avertissement.
+pub fn notice(ui: &mut Ui, tint: Color32, text: &str) {
+    Frame::new()
+        .fill(tint.gamma_multiply(0.12))
+        .stroke(Stroke::new(1.0, tint.gamma_multiply(0.5)))
+        .corner_radius(10)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(text).color(tint));
+        });
+}
+
+/// Remplit un emplacement déjà réservé, sans déplacer la suite de la page.
+pub fn place(ui: &mut Ui, rect: egui::Rect, layout: Layout, content: impl FnOnce(&mut Ui)) {
+    let place = egui::UiBuilder::new().max_rect(rect).layout(layout);
+    content(&mut ui.new_child(place));
+}
+
+/// Petit titre de rubrique.
+pub fn section(ui: &mut Ui, text: &str) {
+    ui.label(muted(text).size(13.0).family(semibold()));
+    ui.add_space(2.0);
+}
+
+/// Icône dans un carré teinté.
+pub fn tile(ui: &mut Ui, icon: char, tint: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 10, tint.gamma_multiply(0.16));
+    let font = FontId::new(18.0, icons());
+    ui.painter()
+        .text(rect.center(), Align2::CENTER_CENTER, icon, font, tint);
+}
+
+/// Jauge ronde, avec le pourcentage au centre.
+pub fn ring(ui: &mut Ui, size: f32, fraction: f32, tint: Color32) {
+    const THICKNESS: f32 = 6.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let radius = (size - THICKNESS) / 2.0;
+    let center = rect.center();
+    ui.painter()
+        .circle_stroke(center, radius, Stroke::new(THICKNESS, color::control()));
+    let fraction = fraction.clamp(0.0, 1.0);
+    let steps = (fraction * 72.0).ceil().max(1.0) as usize;
+    let points = (0..=steps).map(|step| {
+        let turn = fraction * step as f32 / steps as f32 - 0.25;
+        center + radius * egui::Vec2::angled(turn * std::f32::consts::TAU)
+    });
+    let line = egui::Shape::line(points.collect(), Stroke::new(THICKNESS, tint));
+    ui.painter().add(line);
+    let text = format!("{:.0} %", fraction * 100.0);
+    let font = FontId::new(13.0, semibold());
+    ui.painter()
+        .text(center, Align2::CENTER_CENTER, text, font, color::text());
+}
+
+pub fn nav_button(ui: &mut Ui, selected: bool, icon: char, label: &str) -> Response {
+    let size = vec2(ui.available_width(), 40.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let enabled = ui.is_enabled();
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
+    let hover = ui.ctx().animate_bool(response.id, response.hovered());
+    let active = ui.ctx().animate_bool(response.id.with("active"), selected);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 9, color::control().gamma_multiply(0.5 * hover));
+    painter.rect_filled(rect, 9, color::accent().gamma_multiply(0.15 * active));
+    let mark = egui::Rect::from_center_size(
+        rect.left_center() + vec2(2.0, 0.0),
+        vec2(3.0, 18.0 * active),
+    );
+    painter.rect_filled(mark, 2, color::accent());
+    let (tint, text, family) = if selected {
+        (color::accent(), color::text(), semibold())
+    } else {
+        (color::muted(), color::muted(), FontFamily::Proportional)
+    };
+    let left = rect.left_center();
+    let font = FontId::new(16.0, icons());
+    painter.text(
+        left + vec2(22.0, 0.0),
+        Align2::CENTER_CENTER,
+        icon,
+        font,
+        tint,
+    );
+    let font = FontId::new(15.0, family);
+    painter.text(
+        left + vec2(42.0, 0.0),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        text,
+    );
+    if response.has_focus() {
+        let stroke = Stroke::new(1.0, color::accent());
+        painter.rect_stroke(rect, 9, stroke, egui::StrokeKind::Inside);
+    }
+    response
+}
+
+/// Bouton clair, posé sur le bandeau coloré de l'accueil.
+pub fn on_hero(label: &str) -> Button<'_> {
+    let text = RichText::new(label).size(16.0).family(semibold());
+    Button::new(text.color(color::hero_left())).fill(Color32::WHITE)
+}
+
+pub fn primary(label: &str) -> Button<'_> {
+    Button::new(
+        RichText::new(label)
+            .family(semibold())
+            .color(color::on_accent()),
+    )
+    .fill(color::accent())
+}
+
+/// Bouton principal d'une page, impossible à manquer.
+pub fn primary_large(label: &str) -> Button<'_> {
+    let text = RichText::new(label).size(16.0).family(semibold());
+    Button::new(text.color(color::on_accent())).fill(color::accent())
+}
+
+pub fn danger(label: &str) -> Button<'_> {
+    Button::new(
+        RichText::new(label)
+            .family(semibold())
+            .color(color::on_danger()),
+    )
+    .fill(color::danger())
+}
+
+pub fn bar(ui: &mut Ui, width: f32, fraction: f32, tint: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
+    paint_bar(ui, rect, fraction, tint);
+}
+
+pub fn paint_bar(ui: &Ui, rect: egui::Rect, fraction: f32, tint: Color32) {
+    ui.painter().rect_filled(rect, 4, color::control());
+    let mut filled = rect;
+    filled.set_width(rect.width() * fraction.clamp(0.0, 1.0));
+    if filled.width() >= 1.0 {
+        ui.painter().rect_filled(filled, 4, tint);
+    }
+}
+
+/// Progression d'une tâche, avec un bouton pour l'annuler.
+pub fn progress(ui: &mut Ui, progress: &Progress) {
+    ui.ctx().request_repaint_after(Duration::from_millis(100));
+    let files = progress.files.load(Relaxed);
+    let bytes = progress.bytes.load(Relaxed);
+    let total = progress.total_bytes.load(Relaxed);
+    card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new(lang::text(progress.stage())).family(semibold()));
+            ui.label(muted(if total > 0 {
+                tr!("{} sur {}", format_size(bytes), format_size(total))
+            } else {
+                format!("{}, {}", count_of(files, "fichier"), format_size(bytes))
+            }));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if progress.cancelled() {
+                    ui.label(muted(tr!("Arrêt en cours…")));
+                } else if ui.button(tr!("Annuler")).clicked() {
+                    progress.cancel();
+                }
+            });
+        });
+        if total > 0 {
+            bar(
+                ui,
+                ui.available_width(),
+                bytes as f32 / total as f32,
+                color::accent(),
+            );
+        }
+    });
+}
+
+/// Demande de confirmation. `Some(true)` si elle est acceptée, `Some(false)` si
+/// elle est refusée, `None` tant que l'utilisateur n'a pas répondu.
+pub fn confirm(ctx: &Context, title: &str, body: &str, action: &str) -> Option<bool> {
+    let frame = Frame::new()
+        .fill(color::card())
+        .stroke(Stroke::new(1.0, color::control_hover()))
+        .corner_radius(14)
+        .inner_margin(24);
+    let modal = egui::Modal::new(Id::unique("confirmation"))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(RichText::new(title).size(18.0).family(semibold()));
+            ui.add_space(6.0);
+            ui.label(body);
+            ui.add_space(14.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add(danger(action)).clicked() {
+                    Some(true)
+                } else if ui.button(tr!("Annuler")).clicked() {
+                    Some(false)
+                } else {
+                    None
+                }
+            })
+            .inner
+        });
+    modal.inner.or(modal.should_close().then_some(false))
+}
+
+/// Texte aligné à droite dans une colonne de largeur fixe.
+fn cell(ui: &mut Ui, width: f32, text: RichText) {
+    ui.allocate_ui_with_layout(
+        vec2(width, ROW_HEIGHT),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            ui.set_min_width(width);
+            ui.add(Label::new(text).truncate());
+        },
+    );
+}
+
+/// Ligne de hauteur fixe : `right` est posé depuis la droite, `left` prend le reste.
+pub fn row(ui: &mut Ui, right: impl FnOnce(&mut Ui), left: impl FnOnce(&mut Ui)) {
+    let size = vec2(ui.available_width(), ROW_HEIGHT);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        ui.set_min_height(ROW_HEIGHT);
+        right(ui);
+        ui.with_layout(Layout::left_to_right(Align::Center), left);
+    });
+}
+
+/// Ligne décrivant un fichier. Sans `selected`, le fichier n'est pas supprimable.
+/// Renvoie `true` si la case vient de changer.
+pub fn file_row(
+    ui: &mut Ui,
+    selected: Option<&mut bool>,
+    path: &Path,
+    age: String,
+    size: u64,
+) -> bool {
+    let mut changed = false;
+    row(
+        ui,
+        |ui| {
+            if ui.small_button(tr!("Voir")).clicked() {
+                reveal(path);
+            }
+            cell(
+                ui,
+                76.0,
+                RichText::new(format_size(size)).family(semibold()),
+            );
+            cell(ui, 100.0, muted(age));
+        },
+        |ui| {
+            match selected {
+                Some(selected) => changed = ui.checkbox(selected, "").changed(),
+                None => {
+                    let mut off = false;
+                    ui.add_enabled(false, egui::Checkbox::without_text(&mut off))
+                        .on_disabled_hover_text(tr!(
+                            "Fichier nécessaire à Windows ou à un logiciel"
+                        ));
+                }
+            }
+            let full = path.display().to_string();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let folder = places::friendly(path.parent().unwrap_or(path));
+            ui.add(Label::new(name.into_owned()).truncate())
+                .on_hover_text(full);
+            ui.add(Label::new(muted(folder).small()).truncate());
+        },
+    );
+    changed
+}
+
+/// Choix d'une taille dans une liste.
+pub fn size_choice(ui: &mut Ui, id: &str, value: &mut u64, choices: &[u64]) -> bool {
+    let before = *value;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(format_size(*value))
+        .width(80.0)
+        .show_ui(ui, |ui| {
+            for &choice in choices {
+                ui.selectable_value(value, choice, format_size(choice));
+            }
+        });
+    *value != before
+}

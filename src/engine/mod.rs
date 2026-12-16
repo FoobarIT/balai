@@ -1,0 +1,14 @@
+//! Logique métier, indépendante de l'interface.
+
+pub mod alerts;
+pub mod cleaner;
+pub mod deep;
+pub mod duplicates;
+pub mod leftovers;
+pub mod places;
+pub mod scan;
+pub mod startup;
+pub mod task;
+pub mod uninstall;
+pub mod util;
+pub mod winapi;

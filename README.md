@@ -1,0 +1,105 @@
+<p align="center">
+  <img src="assets/icon.png" width="112" alt="Balai logo">
+</p>
+
+<h1 align="center">Balai</h1>
+
+<p align="center">
+  Free up space and properly uninstall software on Windows.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/version-0.1.0-8298ff" alt="Version 0.1.0">
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-3742aa" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/language-English%20%7C%20French-763ea6" alt="English and French">
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><strong>Download the latest release</strong></a>
+</p>
+
+![Map of all drives](docs/map.png)
+
+Balai ("broom" in French) is a maintenance tool for everyday Windows users. It shows what fills your drives, removes what is no longer needed, and cleans up after software that uninstalls badly. It explains what it does in plain language, and asks before deleting anything.
+
+It runs entirely on your PC and sends nothing over the Internet.
+
+## Features
+
+| Page | What it does |
+| --- | --- |
+| **Clean up** | Removes temporary files, browser caches, crash reports and game graphics caches, on every internal drive. |
+| **Disk usage** | Shows where the space went, with advice for each place, and lists your biggest files. |
+| **Map** | Displays all your drives as a tree of bubbles. Click to go inside. Links between folders are drawn, and broken ones are flagged. |
+| **Duplicate files** | Finds files with strictly identical contents, even across drives. Likely backups are never selected for you. |
+| **Uninstall** | Runs the software's own uninstaller, then looks for what it left behind. Can also do without an uninstaller that is missing or broken. |
+| **Leftover apps** | Finds software that is gone but still listed by Windows. |
+| **Startup apps** | Chooses which apps open with Windows. Reversible at any time. |
+
+The interface is available in English and French, in dark and light colours, with adjustable text size.
+
+![Uninstall page](docs/uninstall.png)
+
+![Map with the light theme](docs/map-light.png)
+
+## Installation
+
+Balai requires 64-bit Windows 10 or 11. Two downloads are available on the [releases page](../../releases/latest):
+
+- **`Balai-Setup-x.y.z.exe`**: the installer. It does not need administrator rights.
+- **`Balai-x.y.z-portable.zip`**: extract it and run `balai.exe`. Nothing to install.
+
+The program is not code-signed, so Windows SmartScreen may show a warning the first time. You can check your download against `SHA256SUMS.txt`:
+
+```powershell
+Get-FileHash .\Balai-Setup-0.1.0.exe
+```
+
+## Safety
+
+- Nothing is deleted without confirmation.
+- Duplicates, big files and software leftovers go to the Recycle Bin. **The Clean up page is the exception: it deletes for good.**
+- One copy of each duplicate is always kept, and a file that changed since the search is left alone.
+- Registry entries are saved as `.reg` files in `%LOCALAPPDATA%\Balai\Sauvegardes` before they are removed. Double-click one to restore it. Scheduled tasks are saved as `.xml` files.
+- Symbolic links and junctions are never followed, and online-only OneDrive files are not downloaded.
+- Drivers are reported but never removed.
+
+There is no general registry cleaner and no "PC booster": the gain is negligible and the risk is real.
+
+## How uninstalling works
+
+1. Balai notes the shortcuts, startup entries and folder of the program.
+2. It runs the publisher's uninstaller and waits for it to finish.
+3. It shows what remains, in two groups:
+   - **Certain**: services, scheduled tasks, firewall rules, file types and components that point to the program's folder.
+   - **To check**: files and folders stored elsewhere that carry the program's name or its publisher's signature. None of them is selected in advance.
+
+Software installed for every account requires administrator rights: Balai restarts itself, then returns to the confirmation.
+
+## Known limits
+
+- This is an early release. Back up important files before removing software. The steps that require administrator rights have had little testing so far.
+- Microsoft Store apps are not listed.
+- Network and USB drives are not included in the overall scan.
+- Folder sizes are the sums of file sizes. `C:\Windows` is overestimated, because it shares files through hard links.
+
+## Building from source
+
+You need a recent stable [Rust](https://rustup.rs) toolchain and the Visual Studio C++ build tools.
+
+```powershell
+cargo run --release
+cargo test --release -- --test-threads=1
+```
+
+The program is written with [egui](https://github.com/emilk/egui). `src/engine` holds the logic, `src/views` has one file per page, and `src/lang/english.rs` holds the translations. Code comments are in French.
+
+To build the installer and the portable archive, install [Inno Setup](https://jrsoftware.org/isinfo.php) and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Iscc "C:\path\to\ISCC.exe"
+```
+
+## Credits
+
+The interface uses [Inter](https://rsms.me/inter/), distributed under the SIL Open Font License. The licences of all third-party components are included with each download.

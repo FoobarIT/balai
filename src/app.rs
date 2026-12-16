@@ -1,0 +1,910 @@
+//! Fenêtre principale : navigation et aiguillage vers les pages.
+
+use crate::engine::winapi;
+use crate::tr;
+use crate::ui::{self, color, icon, semibold};
+use crate::views::Page;
+use crate::views::clean::CleanView;
+use crate::views::disk::DiskView;
+use crate::views::duplicates::DuplicatesView;
+use crate::views::home::{Card, HomeAction, HomeView};
+use crate::views::leftovers::LeftoversView;
+use crate::views::map::MapOptions;
+use crate::views::options::Options;
+use crate::views::startup::StartupView;
+use crate::views::uninstall::UninstallView;
+use eframe::egui::{
+    self, Align, ColorImage, Context, Frame, Layout, Margin, Panel, RichText, TextureHandle,
+    TextureOptions, Ui, vec2,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+pub struct App {
+    /// Chargé au premier affichage.
+    logo: Option<TextureHandle>,
+    page: Page,
+    options: Options,
+    /// Thème déjà appliqué à la barre de titre.
+    title_bar: Option<bool>,
+    home: HomeView,
+    clean: CleanView,
+    disk: DiskView,
+    duplicates: DuplicatesView,
+    startup: StartupView,
+    uninstall: UninstallView,
+    leftovers: LeftoversView,
+}
+
+impl App {
+    pub fn new(ctx: &Context, storage: Option<&dyn eframe::Storage>) -> Self {
+        ui::apply_theme(ctx);
+        let mut app = Self {
+            logo: None,
+            page: Page::Home,
+            options: storage.map(Options::load).unwrap_or_default(),
+            title_bar: None,
+            home: HomeView::default(),
+            clean: CleanView::default(),
+            disk: DiskView::default(),
+            duplicates: DuplicatesView::default(),
+            startup: StartupView::default(),
+            uninstall: UninstallView::default(),
+            leftovers: LeftoversView::default(),
+        };
+        app.disk.map = storage.map(MapOptions::load).unwrap_or_default();
+        app.apply_options(ctx);
+        app
+    }
+
+    fn apply_options(&mut self, ctx: &Context) {
+        self.options.apply(ctx);
+        let advanced = self.options.advanced;
+        self.clean.set_advanced(advanced);
+        self.disk.set_advanced(advanced);
+        self.duplicates.set_advanced(advanced);
+        self.uninstall.set_advanced(advanced);
+    }
+
+    /// Rouvre la confirmation de ce logiciel dès que la liste est lue.
+    pub fn resume_uninstall(&mut self, ctx: &Context, id: String) {
+        self.uninstall.resume(id);
+        self.open(ctx, Page::Uninstall);
+    }
+
+    fn open(&mut self, ctx: &Context, page: Page) {
+        self.page = page;
+        match page {
+            Page::Home => self.home.refresh(),
+            Page::Startup => self.startup.refresh(),
+            // Mesurer est rapide et sans danger : autant éviter un clic.
+            Page::Clean if !self.clean.is_measured() => self.clean.measure(ctx),
+            Page::Uninstall if !self.uninstall.is_listed() => self.uninstall.refresh(ctx),
+            Page::Leftovers if !self.leftovers.is_searched() => self.leftovers.search(ctx),
+            _ => {}
+        }
+    }
+
+    fn navigation(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let logo = self.logo.get_or_insert_with(|| load_logo(ui.ctx()));
+            ui.image((logo.id(), vec2(40.0, 40.0)));
+            ui.label(RichText::new("Balai").size(20.0).family(semibold()));
+        });
+        ui.add_space(14.0);
+        let ctx = ui.ctx().clone();
+        for (section, pages) in [
+            ("", &[(Page::Home, icon::HOME, tr!("Accueil"))][..]),
+            (
+                tr!("Espace"),
+                &[
+                    (Page::Clean, icon::CLEAN, tr!("Nettoyer")),
+                    (Page::Disk, icon::DISK, tr!("Espace utilisé")),
+                    (Page::Map, icon::MAP, tr!("Carte")),
+                    (Page::Duplicates, icon::COPIES, tr!("Fichiers en double")),
+                ],
+            ),
+            (
+                tr!("Logiciels"),
+                &[
+                    (Page::Uninstall, icon::UNINSTALL, tr!("Désinstaller")),
+                    (
+                        Page::Leftovers,
+                        icon::LEFTOVERS,
+                        tr!("Logiciels mal désinstallés"),
+                    ),
+                    (Page::Startup, icon::POWER, tr!("Démarrage du PC")),
+                ],
+            ),
+        ] {
+            if !section.is_empty() {
+                ui.add_space(8.0);
+                ui::section(ui, section);
+            }
+            for &(page, icon, label) in pages {
+                if ui::nav_button(ui, self.page == page, icon, label).clicked() {
+                    self.open(&ctx, page);
+                }
+            }
+        }
+        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+            let selected = self.page == Page::Options;
+            if ui::nav_button(ui, selected, icon::OPTIONS, tr!("Options")).clicked() {
+                self.open(&ctx, Page::Options);
+            }
+        });
+    }
+
+    fn cards(&self) -> [Card; 5] {
+        [
+            Card {
+                page: Page::Clean,
+                searching: tr!("Recherche des fichiers inutiles…"),
+                icon: icon::CLEAN,
+                button: tr!("Nettoyer"),
+                busy: self.clean.busy(),
+                headline: self.clean.headline(),
+            },
+            Card {
+                page: Page::Duplicates,
+                searching: tr!("Recherche des fichiers en double…"),
+                icon: icon::COPIES,
+                button: tr!("Trier"),
+                busy: self.duplicates.busy(),
+                headline: self.duplicates.headline(),
+            },
+            Card {
+                page: Page::Disk,
+                searching: tr!("Mesure de l'espace utilisé…"),
+                icon: icon::DISK,
+                button: tr!("Voir"),
+                busy: self.disk.busy(),
+                headline: self.disk.headline(),
+            },
+            Card {
+                page: Page::Startup,
+                searching: "",
+                icon: icon::POWER,
+                button: tr!("Choisir"),
+                busy: false,
+                headline: self.startup.headline(),
+            },
+            Card {
+                page: Page::Leftovers,
+                searching: tr!("Recherche des logiciels mal désinstallés…"),
+                icon: icon::LEFTOVERS,
+                button: tr!("Voir la liste"),
+                busy: self.leftovers.busy(),
+                headline: self.leftovers.headline(),
+            },
+        ]
+    }
+
+    fn home_action(&mut self, ctx: &Context, action: HomeAction) {
+        match action {
+            HomeAction::AnalyzeAll => {
+                self.startup.refresh();
+                self.leftovers.search(ctx);
+                self.clean.measure(ctx);
+                self.duplicates.search(ctx);
+                self.disk.start_all(ctx);
+            }
+            HomeAction::Stop => {
+                self.clean.cancel_search();
+                self.duplicates.cancel_search();
+                self.disk.cancel_search();
+                self.leftovers.cancel_search();
+            }
+            HomeAction::Open(page) => self.open(ctx, page),
+            HomeAction::Scan(root) => {
+                self.disk.start(ctx, root);
+                self.page = Page::Disk;
+            }
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui) {
+        color::follow(ui.ctx());
+        Panel::left("navigation")
+            .resizable(false)
+            .exact_size(262.0)
+            .frame(Frame::new().fill(color::sidebar()).inner_margin(12))
+            .show(ui, |ui| self.navigation(ui));
+
+        // Les tâches de toutes les pages avancent, même quand elles sont masquées.
+        let ctx = ui.ctx().clone();
+        self.clean.poll(&ctx);
+        self.disk.poll();
+        self.duplicates.poll();
+        self.leftovers.poll(&ctx);
+        self.uninstall.poll(&ctx);
+        if self.disk.take_uninstall_request() {
+            self.open(&ctx, Page::Uninstall);
+        }
+
+        egui::CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(color::background())
+                    .inner_margin(Margin::symmetric(28, 22)),
+            )
+            .show(ui, |ui| match self.page {
+                Page::Home => {
+                    if let Some(action) = self.home.ui(ui, &self.cards()) {
+                        self.home_action(&ctx, action);
+                    }
+                }
+                Page::Clean => self.clean.ui(ui),
+                Page::Disk => self.disk.ui(ui),
+                Page::Map => self.disk.map_ui(ui),
+                Page::Duplicates => self.duplicates.ui(ui),
+                Page::Startup => self.startup.ui(ui),
+                Page::Uninstall => self.uninstall.ui(ui),
+                Page::Leftovers => self.leftovers.ui(ui),
+                Page::Options => {
+                    if self.options.ui(ui) {
+                        self.apply_options(&ctx);
+                    }
+                }
+            });
+    }
+}
+
+/// La barre de titre de Windows suit les couleurs du logiciel.
+impl App {
+    fn color_title_bar(&mut self, frame: &eframe::Frame) {
+        let light = color::is_light();
+        if self.title_bar == Some(light) {
+            return;
+        }
+        self.title_bar = Some(light);
+        if let Ok(handle) = frame.window_handle()
+            && let RawWindowHandle::Win32(window) = handle.as_raw()
+        {
+            let [r, g, b, _] = color::sidebar().to_array();
+            winapi::color_title_bar(window.hwnd.get(), [r, g, b], !light);
+        }
+    }
+}
+
+fn load_logo(ctx: &Context) -> TextureHandle {
+    let logo = eframe::icon_data::from_png_bytes(include_bytes!("../assets/logo.png"))
+        .expect("logo intégré au programme");
+    let size = [logo.width as usize, logo.height as usize];
+    let image = ColorImage::from_rgba_unmultiplied(size, &logo.rgba);
+    ctx.load_texture("logo", image, TextureOptions::LINEAR)
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        self.show(ui);
+        self.color_title_bar(frame);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.options.save(storage);
+        self.disk.map.save(storage);
+    }
+
+    /// Seuls nos réglages et la fenêtre sont mémorisés, pas l'état des listes.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::util::testing::{TempDir, junction};
+    use crate::views::map::{Detail, Tint};
+    use crate::views::options::Language;
+    use eframe::egui::ThemePreference;
+    use egui_kittest::{Harness, kittest::Queryable};
+    use std::time::{Duration, Instant};
+
+    type Window<'a> = Harness<'a, App>;
+
+    fn open_app<'a>() -> Window<'a> {
+        let mut harness = Harness::builder()
+            // Comme le vrai logiciel : un nom de fichier peut contenir n'importe quoi.
+            .allow_missing_glyphs()
+            .with_size([1120.0, 740.0])
+            .build_ui_state(
+                // La police choisie n'est prête qu'à l'image suivante.
+                |ui, app: &mut App| {
+                    if ui::theme_ready(ui.ctx()) {
+                        app.show(ui);
+                    } else {
+                        ui::apply_theme(ui.ctx());
+                    }
+                },
+                App::new(&Context::default(), None),
+            );
+        harness.run_steps(3);
+        harness
+    }
+
+    fn wait_until(harness: &mut Window, what: &str, done: impl Fn(&Window) -> bool) {
+        let start = Instant::now();
+        while !done(harness) {
+            assert!(
+                start.elapsed() < Duration::from_secs(180),
+                "jamais arrivé : {what}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+            harness.step();
+        }
+        harness.run_steps(3);
+    }
+
+    fn wait_for(harness: &mut Window, text: &str) {
+        wait_until(harness, text, |h| {
+            h.query_all_by_label_contains(text).count() > 0
+        });
+    }
+
+    fn click(harness: &mut Window, label: &str) {
+        harness.get_by_label(label).click();
+        harness.run_steps(3);
+    }
+
+    fn toggle_advanced(harness: &mut Window) {
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.options.advanced ^= true;
+        app.apply_options(&ctx);
+        harness.run_steps(3);
+    }
+
+    fn is_shown(harness: &Window, label: &str) -> bool {
+        harness.query_all_by_label(label).count() > 0
+    }
+
+    /// Enregistre une capture si BALAI_CAPTURES désigne un dossier. À lancer avec
+    /// `--test-threads=1` : le rendu GPU simultané de plusieurs tests plante.
+    fn capture(harness: &mut Window, name: &str) {
+        if let Some(dir) = std::env::var_os("BALAI_CAPTURES") {
+            let image = harness.render().unwrap();
+            image
+                .save(std::path::Path::new(&dir).join(format!("{name}.png")))
+                .unwrap();
+        }
+    }
+
+    fn sample_folder() -> TempDir {
+        let dir = TempDir::new();
+        dir.file("Vidéos/Vacances/film.mkv", &vec![1; 120 << 20]);
+        dir.file("Documents/notes.txt", &[1; 40_000]);
+        dir.file("Photos/a.jpg", &[1; 3 << 20]);
+        dir.file("liste.txt", &[1; 5000]);
+        dir
+    }
+
+    #[test]
+    fn advanced_alerts_lead_to_the_folder() {
+        let dir = sample_folder();
+        let mut harness = open_app();
+        click(&mut harness, "Espace utilisé");
+        let ctx = harness.ctx.clone();
+        harness.state_mut().disk.start(&ctx, dir.0.clone());
+        wait_for(&mut harness, "Vue d'ensemble");
+        assert!(!is_shown(&harness, "Dossiers"), "réservé au mode avancé");
+
+        toggle_advanced(&mut harness);
+        harness.state_mut().disk.set_alert_min_size(100 << 20);
+        harness.run_steps(3);
+        click(&mut harness, "Alertes (1)");
+        capture(&mut harness, "avance-alertes");
+        click(&mut harness, "Explorer");
+        assert!(is_shown(&harness, "Vacances"));
+
+        // Le retour au mode simple masque l'onglet ouvert.
+        toggle_advanced(&mut harness);
+        assert!(!is_shown(&harness, "Vacances") && is_shown(&harness, "Photos"));
+    }
+
+    #[test]
+    fn simple_mode_never_offers_software_files() {
+        // Sous AppData (dossier temporaire) : tout appartient à des logiciels.
+        let dir = sample_folder();
+        let mut harness = open_app();
+        click(&mut harness, "Espace utilisé");
+        let ctx = harness.ctx.clone();
+        harness.state_mut().disk.start(&ctx, dir.0.clone());
+        wait_for(&mut harness, "Gros fichiers");
+        click(&mut harness, "Gros fichiers");
+        assert!(!is_shown(&harness, "film.mkv"));
+        toggle_advanced(&mut harness);
+        assert!(is_shown(&harness, "film.mkv"));
+    }
+
+    #[test]
+    fn duplicates_go_to_the_recycle_bin_after_confirmation() {
+        let dir = TempDir::new();
+        let content: Vec<u8> = (0..2_000_000u32).map(|i| (i % 251) as u8).collect();
+        let first = dir.file("a.bin", &content);
+        let second = dir.file("copies/une copie.bin", &content);
+        dir.file("seul.bin", &vec![3; 2_000_000]);
+        let remaining = || [&first, &second].iter().filter(|p| p.exists()).count();
+
+        let mut harness = open_app();
+        click(&mut harness, "Fichiers en double");
+        harness.state_mut().duplicates.set_root(dir.0.clone());
+        harness.run_steps(2);
+        click(&mut harness, "Rechercher");
+        wait_for(&mut harness, "1 fichier en plusieurs exemplaires");
+        click(&mut harness, "Cocher les copies en trop");
+        capture(&mut harness, "doublons");
+
+        harness
+            .get_by_label_contains("Mettre à la Corbeille (")
+            .click();
+        harness.run_steps(3);
+        assert_eq!(remaining(), 2, "rien ne part avant la confirmation");
+        capture(&mut harness, "confirmation");
+        click(&mut harness, "Mettre à la Corbeille");
+        wait_for(&mut harness, "1 fichier dans la Corbeille");
+        assert_eq!(remaining(), 1);
+    }
+
+    #[test]
+    fn cleaning_page_measures_by_itself_and_hides_technical_categories() {
+        let mut harness = open_app();
+        click(&mut harness, "Nettoyer");
+        wait_until(&mut harness, "mesure", |h| h.state().clean.is_measured());
+        assert!(is_shown(&harness, "Restes de vos logiciels"));
+        assert!(!is_shown(&harness, "Caches de développement"));
+        capture(&mut harness, "nettoyer");
+        toggle_advanced(&mut harness);
+        assert!(is_shown(&harness, "Caches de développement"));
+    }
+
+    #[test]
+    fn every_page_is_in_the_menu() {
+        let mut harness = open_app();
+        capture(&mut harness, "accueil");
+        for label in [
+            "Nettoyer",
+            "Espace utilisé",
+            "Fichiers en double",
+            "Démarrage du PC",
+            "Options",
+            "Accueil",
+        ] {
+            let before = harness.state().page;
+            click(&mut harness, label);
+            assert!(harness.state().page != before, "{label}");
+        }
+    }
+
+    /// Lit les vrais réglages de ce PC, sans en changer aucun.
+    #[test]
+    fn startup_page_lists_programs() {
+        let mut harness = open_app();
+        click(&mut harness, "Démarrage du PC");
+        assert!(harness.state().startup.headline().is_some());
+        wait_for(&mut harness, "au démarrage");
+        capture(&mut harness, "demarrage");
+    }
+
+    /// Lit la liste de ce PC, sans rien désinstaller.
+    #[test]
+    #[ignore]
+    fn uninstall_page_lists_software() {
+        let mut harness = open_app();
+        click(&mut harness, "Désinstaller");
+        wait_until(&mut harness, "liste", |h| h.state().uninstall.is_listed());
+        capture(&mut harness, "desinstaller");
+    }
+
+    #[test]
+    fn uninstalling_asks_first_and_shows_what_remains() {
+        use crate::engine::leftovers::{Leftover, Related};
+        use crate::engine::uninstall::{Removal, Software};
+        use std::path::PathBuf;
+        let names = ["Dessin Pro", "Montage Vidéo", "Pilote audio", "Vieux jeu"];
+        let list = names.map(|name| {
+            let mut software = Software::example(name);
+            software.component = name.starts_with("Pilote");
+            if name == "Vieux jeu" {
+                software.removal = Removal::Missing(r"C:\absent\u.exe".into());
+            }
+            software
+        });
+        let mut harness = open_app();
+        harness.state_mut().uninstall.set_software(list.into());
+        click(&mut harness, "Désinstaller");
+        assert!(is_shown(&harness, "Dessin Pro") && !is_shown(&harness, "Pilote audio"));
+        capture(&mut harness, "desinstaller-exemple");
+        // Le menu porte le même nom que les boutons : on vise celui de la liste.
+        let buttons = harness.get_all_by_label("Désinstaller");
+        buttons.last().unwrap().click();
+        harness.run_steps(3);
+        assert!(is_shown(&harness, "Désinstaller Vieux jeu ?"));
+        capture(&mut harness, "desinstaller-confirmation");
+        click(&mut harness, "Annuler");
+
+        harness.state_mut().uninstall.set_rest(Leftover {
+            folder: r"C:\absent\Dessin".into(),
+            program: Some((r"C:\absent\Dessin".into(), 120 << 20)),
+            data: vec![(r"C:\absent\reglages".into(), 5 << 20)],
+            related: ["module.dll", "Extensions"]
+                .map(|name| Related {
+                    path: PathBuf::from(r"C:\absent\Commun").join(name),
+                    size: 3 << 20,
+                })
+                .into(),
+            drivers: vec!["dessinusb".into()],
+            ..Leftover::empty("Dessin Pro")
+        });
+        harness.run_steps(3);
+        capture(&mut harness, "desinstaller-restes");
+        let chosen = |h: &Window| h.state().uninstall.chosen_for_test();
+        assert!(chosen(&harness).related.is_empty(), "à vérifier d'abord");
+        click(&mut harness, "Tout cocher");
+        assert_eq!(chosen(&harness).related.len(), 2);
+        assert!(chosen(&harness).data.is_empty());
+        click(&mut harness, "Laisser tel quel");
+        assert!(is_shown(&harness, "Dessin Pro"));
+
+        // Le désinstalleur n'a rien fait : on propose de s'en passer, sans l'imposer.
+        let broken = Software::example("Dessin Pro");
+        harness.state_mut().uninstall.set_stuck(broken);
+        harness.run_steps(3);
+        click(&mut harness, "Retirer sans son désinstalleur");
+        assert!(is_shown(
+            &harness,
+            "Retirer Dessin Pro sans son désinstalleur ?"
+        ));
+        capture(&mut harness, "desinstaller-sans-desinstalleur");
+        click(&mut harness, "Annuler");
+        assert!(is_shown(&harness, "Dessin Pro"));
+    }
+
+    /// Cherche sur ce PC, sans rien retirer.
+    #[test]
+    #[ignore]
+    fn leftovers_page_searches_by_itself() {
+        let mut harness = open_app();
+        click(&mut harness, "Logiciels mal désinstallés");
+        wait_until(&mut harness, "recherche", |h| {
+            h.state().leftovers.is_searched()
+        });
+        assert!(harness.state().leftovers.chosen_for_test().is_empty());
+        capture(&mut harness, "mal-desinstalles");
+    }
+
+    #[test]
+    fn leftovers_keep_settings_unless_asked() {
+        use crate::engine::leftovers::{Kind, Leftover, Trace};
+        let trace = |all_users| Trace {
+            kind: Kind::Startup {
+                key: r"Software\balai-absent".into(),
+                value: "x".into(),
+            },
+            all_users,
+        };
+        let leftover = |name: &str, all_users| Leftover {
+            folder: format!(r"C:\absent\{name}").into(),
+            traces: vec![trace(false), trace(all_users)],
+            data: vec![(r"C:\absent\reglages".into(), 5 << 20)],
+            ..Leftover::empty(name)
+        };
+        let mut harness = open_app();
+        harness
+            .state_mut()
+            .leftovers
+            .set_found(vec![leftover("Dessin", false), leftover("Commun", true)]);
+        click(&mut harness, "Logiciels mal désinstallés");
+        let chosen = |h: &Window| h.state().leftovers.chosen_for_test();
+        assert!(chosen(&harness).is_empty(), "rien n'est coché d'avance");
+
+        click(&mut harness, "Dessin");
+        assert_eq!(chosen(&harness).len(), 1);
+        assert!(chosen(&harness)[0].data.is_empty());
+        let settings = "Mettre aussi ses réglages à la Corbeille (5,0 Mo)";
+        harness.get_all_by_label(settings).next().unwrap().click();
+        harness.run_steps(3);
+        assert_eq!(chosen(&harness)[0].data.len(), 1);
+
+        // Les traces communes à tous les comptes restent verrouillées.
+        click(&mut harness, "Commun");
+        let expected = if crate::engine::winapi::is_admin() {
+            2
+        } else {
+            1
+        };
+        assert_eq!(chosen(&harness).len(), expected);
+
+        harness
+            .get_by_label_contains("Retirer les traces (")
+            .click();
+        harness.run_steps(3);
+        capture(&mut harness, "mal-desinstalles-confirmation");
+        click(&mut harness, "Annuler");
+        assert!(!harness.state().leftovers.busy());
+    }
+
+    #[test]
+    fn options_are_remembered() {
+        #[derive(Default)]
+        struct Memory(std::collections::HashMap<String, String>);
+        impl eframe::Storage for Memory {
+            fn get_string(&self, key: &str) -> Option<String> {
+                self.0.get(key).cloned()
+            }
+            fn set_string(&mut self, key: &str, value: String) {
+                self.0.insert(key.to_owned(), value);
+            }
+            fn remove_string(&mut self, key: &str) {
+                self.0.remove(key);
+            }
+            fn flush(&mut self) {}
+        }
+
+        let mut memory = Memory::default();
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, Some(&memory));
+        assert!(
+            app.options == Options::default(),
+            "simple au premier lancement"
+        );
+        let wanted = Options {
+            language: Language::English,
+            theme: ThemePreference::Light,
+            zoom: 115,
+            advanced: true,
+        };
+        app.options = wanted;
+        let map = MapOptions {
+            detail: Detail::Full,
+            tint: Tint::Weight,
+            names: false,
+            links: false,
+            list: true,
+        };
+        app.disk.map = map;
+        eframe::App::save(&mut app, &mut memory);
+        let again = App::new(&ctx, Some(&memory));
+        assert_eq!((again.options, again.disk.map), (wanted, map));
+        memory
+            .0
+            .values_mut()
+            .for_each(|v| *v = "n'importe quoi".into());
+        assert_eq!(App::new(&ctx, Some(&memory)).options, Options::default());
+    }
+
+    #[test]
+    fn options_change_the_whole_window_at_once() {
+        let mut harness = open_app();
+        click(&mut harness, "Options");
+        capture(&mut harness, "options");
+        click(&mut harness, "Claires");
+        assert!(color::is_light());
+        capture(&mut harness, "options-clair");
+        click(&mut harness, "English");
+        assert!(is_shown(&harness, "Duplicate files") && !is_shown(&harness, "Accueil"));
+        capture(&mut harness, "options-anglais");
+        for (label, name) in [
+            ("Home", "anglais-accueil"),
+            ("Clean up", "anglais-nettoyer"),
+            ("Startup apps", "anglais-demarrage"),
+        ] {
+            click(&mut harness, label);
+            capture(&mut harness, name);
+        }
+    }
+
+    /// Sert aussi aux images du README : rien n'y vient du PC.
+    #[test]
+    fn english_tour_with_sample_data() {
+        use crate::engine::scan::Node;
+        use crate::engine::uninstall::Software;
+        fn folder(name: &str, gib: u64, children: Vec<Node>) -> Node {
+            Node {
+                name: name.into(),
+                size: gib << 30,
+                own_size: 0,
+                files: gib * 1731,
+                children,
+            }
+        }
+        let drive = |name: &str, folders: &[(&str, u64)]| {
+            let children = folders.iter().map(|(n, size)| folder(n, *size, Vec::new()));
+            let total = folders.iter().map(|(_, size)| size).sum();
+            folder(name, total, children.collect())
+        };
+        let drives = vec![
+            drive(
+                r"D:\",
+                &[
+                    ("Games", 212),
+                    ("Videos", 96),
+                    ("Music", 41),
+                    ("Archives", 22),
+                ],
+            ),
+            drive(
+                r"C:\",
+                &[
+                    ("Users", 118),
+                    ("Program Files", 64),
+                    ("Windows", 38),
+                    ("ProgramData", 14),
+                ],
+            ),
+            drive(r"E:\", &[("Photos", 74), ("Backups", 52), ("Work", 18)]),
+        ];
+        let total = drives.iter().map(|d| d.size >> 30).sum();
+
+        let mut harness = open_app();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.options.language = Language::English;
+        app.apply_options(&ctx);
+        app.disk.set_scan(folder("", total, drives));
+        harness.run_steps(3);
+        click(&mut harness, "Map");
+        harness.run_steps(6);
+        assert!(is_shown(&harness, "Drive D:") && is_shown(&harness, "Games"));
+        capture(&mut harness, "readme-map");
+
+        let samples = [
+            ("Pixel Studio", "Northlight", "4.2", 1840),
+            ("Harbor Mail", "Harbor Software", "12.0.3", 310),
+            ("Tiny Racer", "Two Foxes Games", "1.8", 6200),
+            ("Notepad Deluxe", "Papermill", "7.1", 48),
+            ("Video Trimmer", "Cutline", "2.0.1", 265),
+            ("Budget Planner", "Ledgerly", "2026.1", 120),
+        ];
+        let list = samples.map(|(name, publisher, version, mib)| {
+            let mut software = Software::example(name);
+            software.publisher = publisher.into();
+            software.version = version.into();
+            software.size = Some(mib << 20);
+            software
+        });
+        harness.state_mut().uninstall.set_software(list.into());
+        click(&mut harness, "Uninstall");
+        assert!(is_shown(&harness, "Pixel Studio"));
+        capture(&mut harness, "readme-uninstall");
+
+        harness.state_mut().options.theme = ThemePreference::Light;
+        harness.state_mut().apply_options(&ctx);
+        click(&mut harness, "Map");
+        click(&mut harness, "Drive D:");
+        harness.run_steps(6);
+        click(&mut harness, "All my drives");
+        click(&mut harness, "By size");
+        harness.run_steps(6);
+        capture(&mut harness, "readme-map-light");
+    }
+
+    #[test]
+    fn the_map_shows_every_drive_together() {
+        let drives = [TempDir::new(), TempDir::new(), TempDir::new()];
+        let folders = [
+            ("Utilisateurs", 70),
+            ("Windows", 40),
+            ("Programmes", 34),
+            ("Données", 16),
+            ("Pilotes", 6),
+            ("Journaux", 3),
+        ];
+        for (drive, part) in drives.iter().zip([1, 2, 4]) {
+            for (name, size) in folders.iter().skip(part - 1) {
+                let content = vec![1; size * 9_000 / part];
+                drive.file(&format!("{name} {part}/x/a.bin"), &content);
+            }
+        }
+        // Un lien d'un disque à l'autre.
+        junction(
+            &drives[1].0.join(r"Windows 2\raccourci"),
+            &drives[0].0.join("Utilisateurs 1"),
+        );
+        let mut harness = open_app();
+        click(&mut harness, "Carte");
+        capture(&mut harness, "carte-vide");
+        let paths = drives.iter().map(|d| d.0.clone()).collect();
+        harness.state_mut().disk.set_drives(paths);
+        click(&mut harness, "Analyser tous mes disques");
+        wait_for(&mut harness, "Utilisateurs 1");
+        harness.run_steps(6);
+        assert!(is_shown(&harness, "Windows 2") && is_shown(&harness, "Données 4"));
+        capture(&mut harness, "carte-disques");
+        // Clic sur un dossier d'un des disques, puis retour à l'ensemble.
+        click(&mut harness, "Windows 2");
+        harness.run_steps(6);
+        assert!(!is_shown(&harness, "Données 4"));
+        click(&mut harness, "Tous mes disques");
+        harness.run_steps(6);
+        assert!(is_shown(&harness, "Données 4"));
+        click(&mut harness, "Espace utilisé");
+        assert!(is_shown(&harness, "Vue d'ensemble"));
+        capture(&mut harness, "espace-disques");
+    }
+
+    #[test]
+    fn the_map_opens_folders_and_comes_back() {
+        let dir = TempDir::new();
+        let sizes = [90, 60, 45, 30, 22, 15, 9, 6, 4, 2];
+        let names = [
+            "Vidéos",
+            "Jeux",
+            "Photos",
+            "Musique",
+            "Documents",
+            "Projets",
+            "Archives",
+            "Téléchargements",
+            "Bureau",
+            "Divers",
+        ];
+        for (name, size) in names.iter().zip(sizes) {
+            for (part, share) in [("2022", 2), ("2023", 4), ("Vacances d'été", 5), ("Tri", 9)] {
+                let content = vec![1; size * 20_000 / share];
+                dir.file(&format!("{name}/{part}/a.bin"), &content);
+            }
+        }
+        let mut harness = open_app();
+        // Un lien qui marche, et un lien cassé.
+        junction(&dir.0.join(r"Jeux\mes photos"), &dir.0.join("Photos"));
+        let gone = dir.0.join("parti");
+        std::fs::create_dir(&gone).unwrap();
+        junction(&dir.0.join(r"Musique\ancien"), &gone);
+        std::fs::remove_dir(&gone).unwrap();
+        click(&mut harness, "Carte");
+        let ctx = harness.ctx.clone();
+        harness.state_mut().disk.start(&ctx, dir.0.clone());
+        wait_for(&mut harness, "Vidéos");
+        harness.run_steps(6);
+        capture(&mut harness, "carte");
+        click(&mut harness, "Vidéos");
+        harness.run_steps(6);
+        capture(&mut harness, "carte-dossier");
+        assert!(!is_shown(&harness, "Jeux"));
+        // La bulle du centre porte le même nom que le chemin affiché au-dessus.
+        harness.get_all_by_label("Vidéos").last().unwrap().click();
+        harness.run_steps(6);
+        assert!(is_shown(&harness, "Jeux"));
+
+        harness.get_by_label("Jeux").hover();
+        harness.run_steps(6);
+        capture(&mut harness, "carte-survol");
+        // La liste des liens mène au dossier visé.
+        click(&mut harness, "Liste des liens (2)");
+        assert!(is_shown(&harness, "Actif") && is_shown(&harness, "Cassé"));
+        harness.get_by_label("Actif").hover();
+        harness.run_steps(6);
+        capture(&mut harness, "carte-liens");
+        click(&mut harness, "Complet");
+        click(&mut harness, "Par poids");
+        harness.run_steps(6);
+        capture(&mut harness, "carte-complete");
+        harness
+            .get_all_by_label("Où il mène")
+            .next()
+            .unwrap()
+            .click();
+        harness.run_steps(6);
+        assert!(!is_shown(&harness, "Jeux"), "on est dans Photos");
+    }
+
+    /// Analyse tout le PC, sans rien supprimer : long, donc à la demande.
+    #[test]
+    #[ignore]
+    fn whole_pc_analysis() {
+        let mut harness = open_app();
+        harness.run_steps(3);
+        capture(&mut harness, "accueil");
+        click(&mut harness, "Analyser mon PC");
+        harness.run_steps(3);
+        capture(&mut harness, "accueil-analyse");
+        wait_for(&mut harness, "Voici ce que j'ai trouvé");
+        capture(&mut harness, "accueil-resultats");
+        click(&mut harness, "Voir");
+        capture(&mut harness, "espace");
+        click(&mut harness, "Gros fichiers");
+        capture(&mut harness, "gros-fichiers");
+    }
+}

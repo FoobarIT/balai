@@ -1,0 +1,46 @@
+// Pas de console derrière la fenêtre dans la version finale.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+#[cfg(not(windows))]
+compile_error!("Balai fonctionne uniquement sous Windows.");
+
+mod app;
+mod engine;
+mod lang;
+mod ui;
+mod views;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    // Le parcours des dossiers est récursif : large pile pour les arborescences profondes.
+    rayon::ThreadPoolBuilder::new()
+        .stack_size(16 << 20)
+        .build_global()
+        .expect("création des threads de travail");
+
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+        .expect("icône intégrée au programme");
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_icon(icon)
+            .with_inner_size([1180.0, 780.0])
+            .with_min_inner_size([860.0, 540.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Balai",
+        options,
+        Box::new(|cc| {
+            let mut app = app::App::new(&cc.egui_ctx, cc.storage);
+            // Relancé en administrateur pour reprendre une désinstallation.
+            let mut options = std::env::args().skip(1);
+            if options.next().as_deref() == Some(engine::winapi::UNINSTALL_OPTION)
+                && let Some(id) = options.next()
+            {
+                app.resume_uninstall(&cc.egui_ctx, id);
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}
