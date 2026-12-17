@@ -1109,11 +1109,12 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Mises à jour", "Updates"),
     ("Vous avez la version {}.", "You have version {}."),
     (
-        "Au clic, le logiciel demande à GitHub le numéro de la dernière version. Rien n'est installé sans vous.",
-        "When you click, the app asks GitHub for the latest version number. Nothing is installed without you.",
+        "À chaque lancement, le logiciel demande à GitHub le numéro de la dernière version. Rien n'est installé sans vous.",
+        "Each time it opens, the app asks GitHub for the latest version number. Nothing is installed without you.",
     ),
     ("C'est la plus récente.", "This is the latest one."),
     ("La version {} est disponible.", "Version {} is available."),
+    ("Version {} disponible", "Version {} available"),
     (
         "Téléchargez l'installateur, puis lancez-le : il remplace votre version et garde vos réglages.",
         "Download the installer, then run it: it replaces your version and keeps your settings.",
@@ -1167,8 +1168,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("À propos", "About"),
     ("Balai, version {}", "Balai, version {}"),
     (
-        "Tout se passe sur votre PC. Le logiciel ne va sur Internet que si vous cliquez sur « Vérifier les mises à jour », et ne dit rien de vous ni de vos fichiers.",
-        "Everything happens on your PC. The app goes online only when you click \"Check for updates\", and says nothing about you or your files.",
+        "Tout se passe sur votre PC. Le logiciel ne va sur Internet que pour demander à GitHub s'il existe une version plus récente, et ne dit rien de vos fichiers.",
+        "Everything happens on your PC. The app goes online only to ask GitHub whether a newer version exists, and says nothing about your files.",
     ),
     (
         "Police Inter, libre, sous licence SIL Open Font License.",

@@ -1,4 +1,4 @@
-//! Recherche d'une version plus récente, uniquement quand l'utilisateur le demande.
+//! Recherche d'une version plus récente, au lancement ou à la demande.
 
 use super::winapi;
 

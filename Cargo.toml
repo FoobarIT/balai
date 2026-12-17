@@ -1,6 +1,6 @@
 [package]
 name = "balai"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 description = "Free up space and properly uninstall software on Windows"
 repository = "https://github.com/FoobarIT/balai"

@@ -36,6 +36,7 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             let mut app = app::App::new(&cc.egui_ctx, cc.storage);
             app.check_drives(&cc.egui_ctx);
+            app.check_updates(&cc.egui_ctx);
             app.repair_moves(&cc.egui_ctx);
             // Relancé en administrateur pour reprendre une désinstallation ou une recherche.
             let mut options = std::env::args().skip(1);

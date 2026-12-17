@@ -33,7 +33,7 @@ pub struct History {
     pub forget: bool,
 }
 
-/// Recherche d'une version plus récente. Rien ne part avant le clic.
+/// Recherche d'une version plus récente, au lancement ou au clic.
 #[derive(Default)]
 pub struct Updates {
     task: Option<Task<Outcome>>,
@@ -44,6 +44,19 @@ impl Updates {
     pub fn poll(&mut self) {
         if let Some(result) = task::take_finished(&mut self.task) {
             self.outcome = Some(result.unwrap_or(Outcome::Unreachable));
+        }
+    }
+
+    /// Demande le numéro de la dernière version, sans bloquer la fenêtre.
+    pub fn check(&mut self, ctx: &Context) {
+        self.task = Some(ui::spawn(ctx, |_| update::check()));
+    }
+
+    /// Numéro de la version plus récente, s'il y en a une.
+    pub fn newer(&self) -> Option<&str> {
+        match &self.outcome {
+            Some(Outcome::Newer(version)) => Some(version),
+            _ => None,
         }
     }
 
@@ -60,8 +73,8 @@ impl Updates {
                 _ if self.task.is_some() => {}
                 None => {
                     ui.label(muted(tr!(
-                        "Au clic, le logiciel demande à GitHub le numéro de la dernière version. \
-                         Rien n'est installé sans vous."
+                        "À chaque lancement, le logiciel demande à GitHub le numéro de la dernière \
+                         version. Rien n'est installé sans vous."
                     )));
                 }
                 Some(Outcome::UpToDate) => {
@@ -91,7 +104,7 @@ impl Updates {
                         ui.open_url(OpenUrl::new_tab(update::DOWNLOAD_PAGE));
                     }
                 } else if ui.button(tr!("Vérifier les mises à jour")).clicked() {
-                    self.task = Some(ui::spawn(ui.ctx(), |_| update::check()));
+                    self.check(ui.ctx());
                 }
             });
         });
@@ -270,8 +283,8 @@ impl Options {
                 heading(ui, tr!("À propos"));
                 ui.label(tr!("Balai, version {}", env!("CARGO_PKG_VERSION")));
                 ui.label(muted(tr!(
-                    "Tout se passe sur votre PC. Le logiciel ne va sur Internet que si vous cliquez \
-                     sur « Vérifier les mises à jour », et ne dit rien de vous ni de vos fichiers."
+                    "Tout se passe sur votre PC. Le logiciel ne va sur Internet que pour demander à \
+                     GitHub s'il existe une version plus récente, et ne dit rien de vos fichiers."
                 )));
                 ui.label(
                     muted(tr!(

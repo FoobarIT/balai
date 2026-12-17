@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.5.0-8298ff" alt="Version 0.5.0">
+  <img src="https://img.shields.io/badge/version-0.5.1-8298ff" alt="Version 0.5.1">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-3742aa" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/language-English%20%7C%20French-763ea6" alt="English and French">
 </p>
@@ -22,7 +22,7 @@
 
 Balai is a maintenance tool for everyday Windows users. It shows what fills your drives, removes what is no longer needed, and cleans up after software that uninstalls badly. It explains what it does in plain language, and asks before deleting anything.
 
-It runs entirely on your PC. It goes online only when you click "Check for updates", to ask GitHub for the latest version number, and it sends nothing about you or your files.
+It runs entirely on your PC. It goes online only to ask GitHub for the latest version number, when it opens or when you click "Check for updates", and it sends nothing about your files.
 
 ## Features
 
@@ -58,7 +58,7 @@ Balai requires 64-bit Windows 10 or 11. Two downloads are available on the [rele
 The program is not code-signed, so Windows SmartScreen may show a warning the first time. You can check your download against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Balai-Setup-0.5.0.exe
+Get-FileHash .\Balai-Setup-0.5.1.exe
 ```
 
 ## Safety

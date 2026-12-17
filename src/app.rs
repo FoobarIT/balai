@@ -1,6 +1,6 @@
 //! Fenêtre principale : navigation et aiguillage vers les pages.
 
-use crate::engine::{moving, winapi};
+use crate::engine::{moving, update, winapi};
 use crate::tr;
 use crate::ui::{self, color, icon, semibold};
 use crate::views::Page;
@@ -88,6 +88,11 @@ impl App {
         self.drives.check(ctx);
     }
 
+    /// Cherche une version plus récente en arrière-plan, pour afficher le badge.
+    pub fn check_updates(&mut self, ctx: &Context) {
+        self.updates.check(ctx);
+    }
+
     /// Répare un déplacement que Windows ou une panne a coupé, et le dit.
     pub fn repair_moves(&mut self, ctx: &Context) {
         if self.moving.repair() {
@@ -129,6 +134,23 @@ impl App {
             ui.image((logo.id(), vec2(40.0, 40.0)));
             ui.label(RichText::new("Balai").size(20.0).family(semibold()));
         });
+        if let Some(version) = self.updates.newer() {
+            ui.add_space(6.0);
+            let text = RichText::new(tr!("Version {} disponible", version))
+                .size(13.0)
+                .family(semibold())
+                .color(color::accent());
+            let badge = egui::Button::new(text)
+                .fill(color::accent().gamma_multiply(0.16))
+                .corner_radius(10);
+            let badge = ui.add(badge);
+            if badge
+                .on_hover_text(tr!("Ouvrir la page de téléchargement"))
+                .clicked()
+            {
+                ui.open_url(egui::OpenUrl::new_tab(update::DOWNLOAD_PAGE));
+            }
+        }
         ui.add_space(14.0);
         let ctx = ui.ctx().clone();
         // Le menu défile si la fenêtre est trop basse ; Options reste visible en bas.
@@ -1140,6 +1162,7 @@ mod tests {
         harness.state_mut().updates.set_outcome(Outcome::UpToDate);
         harness.run_steps(2);
         assert!(is_shown(&harness, "C'est la plus récente."));
+        assert_eq!(harness.state().updates.newer(), None);
         capture(&mut harness, "maj-a-jour");
 
         let newer = Outcome::Newer("9.9.9".into());
@@ -1147,17 +1170,23 @@ mod tests {
         harness.run_steps(2);
         assert!(is_shown(&harness, "La version 9.9.9 est disponible."));
         capture(&mut harness, "maj-disponible");
-        harness
-            .get_by_label("Ouvrir la page de téléchargement")
-            .click();
-        let opened = (0..4).any(|_| {
-            harness.step();
-            let commands = &harness.output().platform_output.commands;
-            commands.iter().any(
-                |c| matches!(c, egui::OutputCommand::OpenUrl(open) if open.url == DOWNLOAD_PAGE),
-            )
-        });
-        assert!(opened, "la page n'a pas été ouverte");
+        // Le badge, sous le logo, reste visible sur toutes les pages.
+        for button in [
+            "Ouvrir la page de téléchargement",
+            "Version 9.9.9 disponible",
+        ] {
+            harness.get_by_label(button).click();
+            let opened = (0..4).any(|_| {
+                harness.step();
+                let commands = &harness.output().platform_output.commands;
+                commands.iter().any(
+                    |c| matches!(c, egui::OutputCommand::OpenUrl(open) if open.url == DOWNLOAD_PAGE),
+                )
+            });
+            assert!(opened, "la page n'a pas été ouverte : {button}");
+            click(&mut harness, "Accueil");
+        }
+        capture(&mut harness, "maj-badge");
     }
 
     /// Sert aussi aux images du README : rien n'y vient du PC.
