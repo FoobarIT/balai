@@ -592,7 +592,10 @@ impl DiskView {
                 can_go_up: !self.location.is_empty(),
                 options: *options,
                 links: &links,
-                focus: pointed.as_ref().or(self.shown_links.first()),
+                focus: match &pointed {
+                    Some(link) => std::slice::from_ref(link),
+                    None => &self.shown_links,
+                },
             };
             moved = map::show(ui, &scene);
         });
@@ -821,7 +824,7 @@ fn link_sheet(
     links: &[Link],
     corner: egui::Pos2,
 ) -> (Option<Vec<String>>, bool) {
-    const SHOWN: usize = 3;
+    const SHOWN: usize = 30;
     let (mut open, mut close) = (None, false);
     let area = egui::Area::new(egui::Id::unique("link-sheet")).fixed_pos(corner);
     area.show(ui.ctx(), |ui| {
@@ -846,16 +849,21 @@ fn link_sheet(
             ui.label(muted(tr!(
                 "Les fichiers n'existent qu'une fois. Si vous supprimez le vrai dossier, le lien ne marchera plus."
             )));
-            for link in links.iter().take(SHOWN) {
-                ui.separator();
-                if let Some(parent) = link.path.parent() {
-                    let place = tr!("Rangé dans {}", places::friendly(parent));
-                    ui.label(muted(place).small());
+            let scroll = ScrollArea::vertical()
+.max_height(230.0)
+.min_scrolled_height(230.0);
+            scroll.show(ui, |ui| {
+                for link in links.iter().take(SHOWN) {
+                    ui.separator();
+                    if let Some(parent) = link.path.parent() {
+                        let place = tr!("Rangé dans {}", places::friendly(parent));
+                        ui.label(muted(place).small());
+                    }
+                    if let Some(location) = link_card(ui, scan, link) {
+                        open = Some(location);
+                    }
                 }
-                if let Some(location) = link_card(ui, scan, link) {
-                    open = Some(location);
-                }
-            }
+            });
             let more = links.len().saturating_sub(SHOWN);
             if more > 0 {
                 ui.label(muted(tr!("Et {} de plus dans la liste des liens", more)));

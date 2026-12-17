@@ -1000,10 +1000,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Liens cassés : {}", "Broken links: {}"),
     ("Cliquez pour revenir en arrière", "Click to go back"),
     ("De « {} » vers « {} »", "From “{}” to “{}”"),
-    (
-        "Cliquez pour voir à quoi il sert",
-        "Click to see what it is for",
-    ),
+    ("Cliquez pour en savoir plus", "Click to learn more"),
     ("Lien entre dossiers", "Link between folders"),
     (
         "C'est un raccourci créé dans Windows : l'ouvrir revient à ouvrir le vrai dossier.",

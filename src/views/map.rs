@@ -12,6 +12,7 @@ use eframe::egui::{
 };
 use std::collections::HashMap;
 use std::f32::consts::TAU;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -135,8 +136,8 @@ pub struct Scene<'a> {
     pub can_go_up: bool,
     pub options: MapOptions,
     pub links: &'a [&'a Link],
-    /// Lien survolé dans la liste.
-    pub focus: Option<&'a Link>,
+    /// Liens à mettre en valeur : survolé dans la liste, ou montrés par la fiche.
+    pub focus: &'a [Link],
 }
 
 struct Bubble {
@@ -159,15 +160,11 @@ pub fn show(ui: &mut Ui, scene: &Scene) -> Option<Move> {
     let size = ui.available_size();
     let (area, background) = ui.allocate_exact_size(size.max(vec2(320.0, 260.0)), Sense::CLICK);
     let animated = scene.options.animated;
-    let (time, awake) = ui.input(|i| {
-        let still = i.pointer.time_since_last_movement();
-        (i.time, animated && i.focused && still < 3.0)
-    });
+    let (time, minimized) = ui.input(|i| (i.time, i.viewport().minimized == Some(true)));
     // Sans animation, le temps reste à zéro : tout est dessiné à la même place.
     let time = if animated { time } else { 0.0 };
     let beat = time as f32;
-    // La carte se fige quand la souris ne bouge plus : inutile de fatiguer le PC.
-    if awake {
+    if animated && !minimized {
         let pause = std::time::Duration::from_millis(50);
         ui.ctx().request_repaint_after(pause);
     }
@@ -237,28 +234,24 @@ pub fn show(ui: &mut Ui, scene: &Scene) -> Option<Move> {
             painter.circle_filled(spot, 3.5, bubble.tint.gamma_multiply(light));
         }
     }
-    let curves: Vec<Vec<Pos2>> = lines
+    let ends: Vec<(usize, usize)> = lines.iter().map(|l| (l.from, l.to)).collect();
+    let bends = routes(ui, &bubbles, &ends, area);
+    let curves: Vec<Vec<Pos2>> = ends
         .iter()
-        .map(|line| {
-            let ends = [&bubbles[line.from], &bubbles[line.to]];
-            link_points(ends.map(|b| (at(b.pos), b.radius * grown)), center)
+        .zip(&bends)
+        .map(|(&(from, to), bend)| {
+            let ends = [&bubbles[from], &bubbles[to]];
+            link_points(ends.map(|b| (at(b.pos), b.radius * grown)), center, *bend)
         })
         .collect();
-    // Trait sous la souris, si elle n'est pas déjà sur une bulle.
+    // Traits sous la souris, du plus proche au plus loin, si elle n'est pas sur une bulle.
     let mouse = background.hover_pos().filter(|_| hovered.is_none());
-    let pointed = mouse.and_then(|mouse| {
-        let distances = curves.iter().map(|curve| distance_to(mouse, curve));
-        let near = distances
-            .enumerate()
-            .filter(|(_, distance)| *distance < 8.0);
-        near.min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(index, _)| index)
-    });
+    let pointed = mouse.map_or(Vec::new(), |mouse| lines_at(mouse, &curves));
     for (index, (line, curve)) in lines.iter().zip(&curves).enumerate() {
-        let bright = pointed == Some(index) || line.focused;
+        let bright = pointed.contains(&index) || line.focused;
         let strength = match active {
             _ if bright => 1.0,
-            _ if pointed.is_some() || scene.focus.is_some() => 0.3,
+            _ if !pointed.is_empty() || !scene.focus.is_empty() => 0.3,
             Some(active) if !line.touches(active) => 0.2,
             _ => 0.9,
         };
@@ -269,20 +262,21 @@ pub fn show(ui: &mut Ui, scene: &Scene) -> Option<Move> {
     let mut chosen = None;
     if background.clicked() {
         // À côté d'un trait, la liste est vide : la fiche se ferme.
-        let links: Option<Vec<Link>> =
-            pointed.map(|index| lines[index].links.iter().map(|l| (*l).clone()).collect());
-        chosen = Some(Move::Links(links.unwrap_or_default()));
+        let links = pointed.iter().flat_map(|&index| &lines[index].links);
+        chosen = Some(Move::Links(links.map(|link| (*link).clone()).collect()));
     }
-    if let Some(index) = pointed {
-        let line = &lines[index];
-        let (from, to) = (&bubbles[line.from].name, &bubbles[line.to].name);
+    if !pointed.is_empty() {
         background
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_ui_at_pointer(|ui| {
-                let title = tr!("De « {} » vers « {} »", from, to);
-                ui.label(RichText::new(title).family(semibold()));
-                ui.label(count_of(line.links.len() as u64, "lien"));
-                ui.label(muted(tr!("Cliquez pour voir à quoi il sert")));
+                for &index in &pointed {
+                    let line = &lines[index];
+                    let (from, to) = (&bubbles[line.from].name, &bubbles[line.to].name);
+                    let title = tr!("De « {} » vers « {} »", from, to);
+                    ui.label(RichText::new(title).family(semibold()));
+                    ui.label(count_of(line.links.len() as u64, "lien"));
+                }
+                ui.label(muted(tr!("Cliquez pour en savoir plus")));
             });
     }
 
@@ -445,14 +439,14 @@ impl Places {
     }
 
     /// Traits à dessiner, sans doublon.
-    fn lines<'a>(&self, links: &[&'a Link], focus: Option<&Link>) -> Vec<Line<'a>> {
+    fn lines<'a>(&self, links: &[&'a Link], focus: &[Link]) -> Vec<Line<'a>> {
         let mut lines: Vec<Line> = Vec::new();
         for &link in links.iter().filter(|l| l.state == LinkState::Active) {
             let ends = self.source(link).zip(self.find(&place_key(&link.target)));
             let Some((from, to)) = ends.filter(|(from, to)| from != to) else {
                 continue;
             };
-            let focused = focus == Some(link);
+            let focused = focus.contains(link);
             match lines.iter_mut().find(|l| l.from == from && l.to == to) {
                 Some(line) => {
                     line.focused |= focused;
@@ -481,16 +475,17 @@ impl Places {
 }
 
 /// Courbe d'un lien : seulement la partie visible, entre les bords des deux bulles.
-fn link_points(ends: [(Pos2, f32); 2], center: Pos2) -> Vec<Pos2> {
+/// `bend` dit de combien elle s'écarte de la ligne droite, vers l'extérieur si positif.
+fn link_points(ends: [(Pos2, f32); 2], center: Pos2, bend: f32) -> Vec<Pos2> {
     let [(from, from_radius), (to, to_radius)] = ends;
     let middle = from + (to - from) / 2.0;
-    let outward = middle - center;
-    let direction = if outward.length() > 20.0 {
-        outward.normalized()
+    let side = (to - from).rot90();
+    let side = if side.dot(middle - center) < 0.0 {
+        -side
     } else {
-        (to - from).normalized().rot90()
+        side
     };
-    let bend = middle + direction * (to - from).length() * 0.35;
+    let bend = middle + side * bend;
     let point = |t: f32| {
         let first = from + (bend - from) * t;
         let second = bend + (to - bend) * t;
@@ -500,6 +495,89 @@ fn link_points(ends: [(Pos2, f32); 2], center: Pos2) -> Vec<Pos2> {
         .map(|step| point(step as f32 / 48.0))
         .filter(|p| p.distance(from) > from_radius + 2.0 && p.distance(to) > to_radius + 9.0)
         .collect()
+}
+
+/// Distance à laquelle la souris attrape un trait.
+const REACH: f32 = 8.0;
+
+/// Traits assez proches de la souris, le plus proche d'abord.
+fn lines_at(mouse: Pos2, curves: &[Vec<Pos2>]) -> Vec<usize> {
+    let distances = curves.iter().map(|curve| distance_to(mouse, curve));
+    let near = distances.enumerate().filter(|(_, d)| *d < REACH);
+    let mut near: Vec<(usize, f32)> = near.collect();
+    near.sort_by(|a, b| a.1.total_cmp(&b.1));
+    near.into_iter().map(|(index, _)| index).collect()
+}
+
+/// Courbure de chaque trait, recalculée seulement quand la carte change.
+fn routes(ui: &Ui, bubbles: &[Bubble], ends: &[(usize, usize)], area: Rect) -> Vec<f32> {
+    let mut hasher = DefaultHasher::new();
+    ends.hash(&mut hasher);
+    for bubble in bubbles {
+        [bubble.pos.x, bubble.pos.y, bubble.radius]
+            .map(f32::to_bits)
+            .hash(&mut hasher);
+    }
+    let key = hasher.finish();
+    let id = Id::unique("map-routes");
+    if let Some((known, bends)) = ui.data(|d| d.get_temp::<(u64, Vec<f32>)>(id))
+        && known == key
+    {
+        return bends;
+    }
+    let bends = find_routes(bubbles, ends, area);
+    ui.data_mut(|d| d.insert_temp(id, (key, bends.clone())));
+    bends
+}
+
+/// Choisit pour chaque trait le chemin le plus dégagé : ni derrière une bulle, ni sur un
+/// autre trait, ni hors de la carte, et assez long pour être cliqué.
+fn find_routes(bubbles: &[Bubble], ends: &[(usize, usize)], area: Rect) -> Vec<f32> {
+    /// De la courbe la plus naturelle à la plus large.
+    const BENDS: [f32; 20] = [
+        0.35, 0.2, 0.5, -0.2, -0.35, 0.7, -0.5, 0.9, -0.7, 1.2, -0.9, 1.6, -1.2, -1.6, 2.2, -2.2,
+        3.0, -3.0, 4.0, -4.0,
+    ];
+    /// En dessous de cette longueur visible, un trait est difficile à cliquer.
+    const SHORT: f32 = 50.0;
+    // Les plus courts d'abord : ce sont eux qui ont le moins de choix.
+    let mut order: Vec<usize> = (0..ends.len()).collect();
+    let span = |&index: &usize| {
+        let (from, to) = ends[index];
+        bubbles[from].pos.distance(bubbles[to].pos)
+    };
+    order.sort_by(|a, b| span(a).total_cmp(&span(b)));
+    let space = area.shrink(6.0);
+    let mut drawn: Vec<Pos2> = Vec::new();
+    let mut bends = vec![BENDS[0]; ends.len()];
+    for index in order {
+        let (from, to) = ends[index];
+        let tips = [&bubbles[from], &bubbles[to]].map(|b| (b.pos, b.radius));
+        let rate = |bend: f32| {
+            let points = link_points(tips, area.center(), bend);
+            let (mut free, mut blocked) = (0.0, 0.0);
+            for piece in points.windows(2) {
+                let (point, length) = (piece[0], piece[0].distance(piece[1]));
+                let hidden = !space.contains(point)
+                    || bubbles
+                        .iter()
+                        .any(|b| point.distance(b.pos) < b.radius + 5.0)
+                    || drawn.iter().any(|d| d.distance(point) < 2.0 * REACH);
+                if hidden {
+                    blocked += length;
+                } else {
+                    free += length;
+                }
+            }
+            bend.abs() * 4.0 + blocked / 4.0 + 60.0 * (1.0 - free / SHORT).max(0.0)
+        };
+        let costs = BENDS.map(|bend| (bend, rate(bend)));
+        let best = costs.into_iter().min_by(|a, b| a.1.total_cmp(&b.1));
+        bends[index] = best.map_or(BENDS[0], |(bend, _)| bend);
+        let points = link_points(tips, area.center(), bends[index]);
+        drawn.extend(points.iter().step_by(2));
+    }
+    bends
 }
 
 /// Distance entre la souris et une courbe.
@@ -944,9 +1022,57 @@ mod tests {
             link(r"C:\Moi\d1\d", r"D:\x", LinkState::Active),
         ];
         let links: Vec<&Link> = all.iter().collect();
-        let lines = places.lines(&links, Some(&all[1]));
+        let lines = places.lines(&links, &all[1..2]);
         assert_eq!(lines.len(), 1, "même trait, une seule fois");
         assert!(lines[0].focused);
         assert_eq!(places.count(lines[0].from, &links), (4, 1));
+    }
+
+    #[test]
+    fn every_line_can_be_clicked() {
+        let leaves = |i: u64| (0..4).map(move |j| folder(format!("{i}-{j}"), 90, Vec::new()));
+        for (count, width, height) in [(2, 800.0, 470.0), (3, 800.0, 470.0), (8, 800.0, 470.0)] {
+            let children =
+                (0..count).map(|i| folder(format!("d{i}"), 900 - i, leaves(i).collect()));
+            let node = folder("C:".into(), 9000, children.collect());
+            let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height));
+            let bubbles = layout(&node, "C:", MapOptions::default(), area);
+            let last = bubbles.len() - 1;
+            // Aller et retour, dossiers voisins, dossier vers son parent, longs trajets.
+            let ends = [
+                (1, 2),
+                (2, 1),
+                (last, bubbles[last].parent),
+                (last, last - 1),
+                (last - 1, last),
+                (last, 1),
+                (1, last),
+                (2, last - 2),
+            ];
+            let bends = find_routes(&bubbles, &ends, area);
+            let curves: Vec<Vec<Pos2>> = ends
+                .iter()
+                .zip(&bends)
+                .map(|(&(from, to), bend)| {
+                    let tips = [&bubbles[from], &bubbles[to]].map(|b| (b.pos, b.radius));
+                    link_points(tips, area.center(), *bend)
+                })
+                .collect();
+            for (index, curve) in curves.iter().enumerate() {
+                let under: Vec<Vec<usize>> = curve
+                    .iter()
+                    .filter(|p| area.contains(**p))
+                    .filter(|p| !bubbles.iter().any(|b| b.pos.distance(**p) < b.radius))
+                    .map(|p| lines_at(*p, &curves))
+                    .collect();
+                let name = format!("{count} dossiers : trait {:?}", ends[index]);
+                assert!(under.iter().any(|u| u.contains(&index)), "{name} caché");
+                // Entre deux petites bulles voisines, la place manque parfois pour l'aller et
+                // le retour : le clic montre alors les deux.
+                let neighbours = [(last, last - 1), (last - 1, last)].contains(&ends[index]);
+                let alone = under.iter().any(|u| *u == [index]);
+                assert!(alone || neighbours, "{name} recouvert");
+            }
+        }
     }
 }

@@ -1315,6 +1315,11 @@ mod tests {
             &drives[1].0.join(r"Windows 2\raccourci"),
             &drives[0].0.join("Utilisateurs 1"),
         );
+        // Et un autre dans l'autre sens : les deux traits ne doivent pas se confondre.
+        junction(
+            &drives[0].0.join(r"Utilisateurs 1\retour"),
+            &drives[1].0.join("Windows 2"),
+        );
         let mut harness = open_app();
         click(&mut harness, "Carte");
         capture(&mut harness, "carte-vide");
@@ -1449,9 +1454,9 @@ mod tests {
         click(&mut harness, "Animations");
         harness.run_steps(6);
         assert!(redraws_soon(&harness));
-        // Un quart de seconde par étape : plus de trois secondes sans toucher la souris.
-        harness.run_steps(20);
-        assert!(!redraws_soon(&harness), "la carte se repose");
+        // Un quart de seconde par étape : elle continue sans toucher la souris.
+        harness.run_steps(40);
+        assert!(redraws_soon(&harness), "la carte bouge toujours");
         click(&mut harness, "Complet");
         click(&mut harness, "Par poids");
         click(&mut harness, "Affichage");
