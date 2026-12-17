@@ -70,6 +70,8 @@ pub struct DiskView {
     /// Dossier affiché : noms successifs depuis la racine.
     location: Vec<String>,
     pub map: MapOptions,
+    /// Liens du trait cliqué sur la carte.
+    shown_links: Vec<Link>,
     selected: HashSet<PathBuf>,
     confirming: bool,
     message: Option<String>,
@@ -98,6 +100,7 @@ impl Default for DiskView {
             tab: Tab::Places,
             location: Vec::new(),
             map: MapOptions::default(),
+            shown_links: Vec::new(),
             selected: HashSet::new(),
             confirming: false,
             message: None,
@@ -546,6 +549,8 @@ impl DiskView {
             .filter(|l| advanced || !l.system)
             .filter(|l| util::is_inside(&l.path, &path) || util::is_inside(&l.target, &path))
             .collect();
+        // La fiche ne garde que les liens de la carte affichée.
+        self.shown_links.retain(|l| links.contains(&l));
         let mut go_to = None;
         ui::row(
             ui,
@@ -587,10 +592,18 @@ impl DiskView {
                 can_go_up: !self.location.is_empty(),
                 options: *options,
                 links: &links,
-                focus: pointed.as_ref(),
+                focus: pointed.as_ref().or(self.shown_links.first()),
             };
             moved = map::show(ui, &scene);
         });
+        if options.links && !self.shown_links.is_empty() {
+            let corner = map_space.left_top() + vec2(0.0, 8.0);
+            let (location, close) = link_sheet(ui, scan, &self.shown_links, corner);
+            open = open.or(location);
+            if close {
+                self.shown_links.clear();
+            }
+        }
 
         if let Some(depth) = go_to {
             self.location.truncate(depth);
@@ -600,6 +613,7 @@ impl DiskView {
             Some(Move::Up) => {
                 self.location.pop();
             }
+            Some(Move::Links(links)) => self.shown_links = links,
             None => {}
         }
         if let Some(location) = open {
@@ -759,6 +773,8 @@ fn map_options(ui: &mut Ui, options: &mut MapOptions) {
                  cassé."
         ));
     });
+    ui::checkbox(ui, &mut options.animated, tr!("Animations"))
+        .on_hover_text(tr!("Décochez pour une carte fixe, qui consomme moins"));
 }
 
 /// Renvoie le lien survolé, et l'endroit où l'utilisateur veut aller.
@@ -796,6 +812,57 @@ fn link_list(ui: &mut Ui, scan: &Scan, links: &[&Link]) -> (Option<Link>, Option
         }
     });
     (pointed, open)
+}
+
+/// Fiche des liens cliqués. Renvoie l'endroit où aller, et s'il faut la fermer.
+fn link_sheet(
+    ui: &Ui,
+    scan: &Scan,
+    links: &[Link],
+    corner: egui::Pos2,
+) -> (Option<Vec<String>>, bool) {
+    const SHOWN: usize = 3;
+    let (mut open, mut close) = (None, false);
+    let area = egui::Area::new(egui::Id::unique("link-sheet")).fixed_pos(corner);
+    area.show(ui.ctx(), |ui| {
+        let frame = Frame::new()
+            .fill(color::card())
+            .stroke(egui::Stroke::new(1.0, color::link()))
+            .corner_radius(12)
+            .inner_margin(16);
+        frame.show(ui, |ui| {
+            ui.set_width(380.0);
+            ui::row(
+                ui,
+                |ui| close = ui.button(tr!("Fermer")).clicked(),
+                |ui| {
+                    let title = RichText::new(tr!("Lien entre dossiers")).size(16.0);
+                    ui.label(title.family(ui::semibold()));
+                },
+            );
+            ui.label(tr!(
+                "C'est un raccourci créé dans Windows : l'ouvrir revient à ouvrir le vrai dossier."
+            ));
+            ui.label(muted(tr!(
+                "Les fichiers n'existent qu'une fois. Si vous supprimez le vrai dossier, le lien ne marchera plus."
+            )));
+            for link in links.iter().take(SHOWN) {
+                ui.separator();
+                if let Some(parent) = link.path.parent() {
+                    let place = tr!("Rangé dans {}", places::friendly(parent));
+                    ui.label(muted(place).small());
+                }
+                if let Some(location) = link_card(ui, scan, link) {
+                    open = Some(location);
+                }
+            }
+            let more = links.len().saturating_sub(SHOWN);
+            if more > 0 {
+                ui.label(muted(tr!("Et {} de plus dans la liste des liens", more)));
+            }
+        });
+    });
+    (open, close)
 }
 
 /// Renvoie l'endroit de la carte où l'utilisateur veut aller.

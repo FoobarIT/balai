@@ -7,8 +7,8 @@ use crate::engine::util::{count_of, format_size, open_folder};
 use crate::tr;
 use crate::ui::{color, muted, semibold};
 use eframe::egui::{
-    Color32, FontId, Id, Painter, Pos2, Rect, Response, RichText, Role, Sense, Shape, Stroke, Ui,
-    Vec2, WidgetInfo, pos2, text::LayoutJob, vec2,
+    Color32, CursorIcon, FontId, Id, Painter, Pos2, Rect, Response, RichText, Role, Sense, Shape,
+    Stroke, Ui, Vec2, WidgetInfo, pos2, text::LayoutJob, vec2,
 };
 use std::collections::HashMap;
 use std::f32::consts::TAU;
@@ -51,6 +51,8 @@ pub struct MapOptions {
     pub links: bool,
     /// Affiche la liste des liens à droite.
     pub list: bool,
+    /// Fait bouger les liens, les points lumineux et les halos.
+    pub animated: bool,
 }
 
 impl Default for MapOptions {
@@ -61,6 +63,7 @@ impl Default for MapOptions {
             names: true,
             links: true,
             list: false,
+            animated: true,
         }
     }
 }
@@ -92,6 +95,7 @@ impl MapOptions {
             names: has("noms"),
             links: has("liens"),
             list: has("liste"),
+            animated: !has("fixe"),
         }
     }
 
@@ -104,6 +108,7 @@ impl MapOptions {
             (self.names, "noms"),
             (self.links, "liens"),
             (self.list, "liste"),
+            (!self.animated, "fixe"),
         ];
         let words = words.iter().filter(|(on, _)| *on).map(|(_, word)| *word);
         storage.set_string(KEY, words.collect::<Vec<_>>().join(" "));
@@ -117,6 +122,8 @@ pub enum Move {
     /// Entre dans un sous-dossier, ou dans un sous-dossier de celui-ci.
     Enter(Vec<String>),
     Up,
+    /// Montre ces liens ; aucun : ferme la fiche.
+    Links(Vec<Link>),
 }
 
 /// Ce que montre la carte.
@@ -150,7 +157,20 @@ struct Bubble {
 
 pub fn show(ui: &mut Ui, scene: &Scene) -> Option<Move> {
     let size = ui.available_size();
-    let (area, _) = ui.allocate_exact_size(size.max(vec2(320.0, 260.0)), Sense::hover());
+    let (area, background) = ui.allocate_exact_size(size.max(vec2(320.0, 260.0)), Sense::CLICK);
+    let animated = scene.options.animated;
+    let (time, awake) = ui.input(|i| {
+        let still = i.pointer.time_since_last_movement();
+        (i.time, animated && i.focused && still < 3.0)
+    });
+    // Sans animation, le temps reste à zéro : tout est dessiné à la même place.
+    let time = if animated { time } else { 0.0 };
+    let beat = time as f32;
+    // La carte se fige quand la souris ne bouge plus : inutile de fatiguer le PC.
+    if awake {
+        let pause = std::time::Duration::from_millis(50);
+        ui.ctx().request_repaint_after(pause);
+    }
     let bubbles = layout(scene.node, scene.title, scene.options, area.shrink(6.0));
     let key = place_key(scene.path);
     let grown = growth(ui, &key);
@@ -210,20 +230,62 @@ pub fn show(ui: &mut Ui, scene: &Scene) -> Option<Move> {
         };
         let stroke = Stroke::new(width, bubble.tint.gamma_multiply(strength));
         painter.line_segment([at(parent.pos), at(bubble.pos)], stroke);
+        if bubble.parent == 0 && animated {
+            let way = (beat * 0.2 + index as f32 * 0.37).fract();
+            let spot = at(parent.pos) + (at(bubble.pos) - at(parent.pos)) * way;
+            let light = strength * (way * TAU / 2.0).sin();
+            painter.circle_filled(spot, 3.5, bubble.tint.gamma_multiply(light));
+        }
     }
-    for line in &lines {
+    let curves: Vec<Vec<Pos2>> = lines
+        .iter()
+        .map(|line| {
+            let ends = [&bubbles[line.from], &bubbles[line.to]];
+            link_points(ends.map(|b| (at(b.pos), b.radius * grown)), center)
+        })
+        .collect();
+    // Trait sous la souris, si elle n'est pas déjà sur une bulle.
+    let mouse = background.hover_pos().filter(|_| hovered.is_none());
+    let pointed = mouse.and_then(|mouse| {
+        let distances = curves.iter().map(|curve| distance_to(mouse, curve));
+        let near = distances
+            .enumerate()
+            .filter(|(_, distance)| *distance < 8.0);
+        near.min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index)
+    });
+    for (index, (line, curve)) in lines.iter().zip(&curves).enumerate() {
+        let bright = pointed == Some(index) || line.focused;
         let strength = match active {
-            _ if line.focused => 1.0,
-            _ if scene.focus.is_some() => 0.25,
+            _ if bright => 1.0,
+            _ if pointed.is_some() || scene.focus.is_some() => 0.3,
             Some(active) if !line.touches(active) => 0.2,
             _ => 0.9,
         };
-        let ends = [&bubbles[line.from], &bubbles[line.to]];
-        let ends = ends.map(|b| (at(b.pos), b.radius * grown));
-        draw_link(&painter, ends, center, strength);
+        let to = at(bubbles[line.to].pos);
+        draw_link(&painter, curve, to, strength, bright, time);
     }
 
     let mut chosen = None;
+    if background.clicked() {
+        // À côté d'un trait, la liste est vide : la fiche se ferme.
+        let links: Option<Vec<Link>> =
+            pointed.map(|index| lines[index].links.iter().map(|l| (*l).clone()).collect());
+        chosen = Some(Move::Links(links.unwrap_or_default()));
+    }
+    if let Some(index) = pointed {
+        let line = &lines[index];
+        let (from, to) = (&bubbles[line.from].name, &bubbles[line.to].name);
+        background
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_ui_at_pointer(|ui| {
+                let title = tr!("De « {} » vers « {} »", from, to);
+                ui.label(RichText::new(title).family(semibold()));
+                ui.label(count_of(line.links.len() as u64, "lien"));
+                ui.label(muted(tr!("Cliquez pour voir à quoi il sert")));
+            });
+    }
+
     let mut labels: Vec<Rect> = Vec::new();
     for (index, (bubble, response)) in bubbles.iter().zip(responses).enumerate() {
         let (pos, radius) = (at(bubble.pos), bubble.radius * grown);
@@ -232,6 +294,11 @@ pub fn show(ui: &mut Ui, scene: &Scene) -> Option<Move> {
             .ctx()
             .animate_bool(response.id, response.hovered() && can_click);
         let faded = !concerned(index);
+        if bubble.parent == 0 && !faded {
+            let breath = (beat * 1.5 + index as f32).sin();
+            let wide = if index == 0 { 14.0 } else { 6.0 } + 2.5 * breath;
+            painter.circle_filled(pos, radius + wide, bubble.tint.gamma_multiply(0.14));
+        }
         paint(&painter, bubble, pos, radius, index == 0, hover, faded);
         let outside = bubble.parent != 0 && bubble.radius < NAMED;
         if scene.options.names && outside && grown == 1.0 && !faded {
@@ -324,13 +391,15 @@ struct Places {
     others: Option<usize>,
 }
 
-struct Line {
+struct Line<'a> {
     from: usize,
     to: usize,
     focused: bool,
+    /// Liens que ce trait représente.
+    links: Vec<&'a Link>,
 }
 
-impl Line {
+impl Line<'_> {
     fn touches(&self, index: usize) -> bool {
         self.from == index || self.to == index
     }
@@ -376,17 +445,25 @@ impl Places {
     }
 
     /// Traits à dessiner, sans doublon.
-    fn lines(&self, links: &[&Link], focus: Option<&Link>) -> Vec<Line> {
+    fn lines<'a>(&self, links: &[&'a Link], focus: Option<&Link>) -> Vec<Line<'a>> {
         let mut lines: Vec<Line> = Vec::new();
-        for link in links.iter().filter(|l| l.state == LinkState::Active) {
+        for &link in links.iter().filter(|l| l.state == LinkState::Active) {
             let ends = self.source(link).zip(self.find(&place_key(&link.target)));
             let Some((from, to)) = ends.filter(|(from, to)| from != to) else {
                 continue;
             };
-            let focused = focus == Some(*link);
+            let focused = focus == Some(link);
             match lines.iter_mut().find(|l| l.from == from && l.to == to) {
-                Some(line) => line.focused |= focused,
-                None => lines.push(Line { from, to, focused }),
+                Some(line) => {
+                    line.focused |= focused;
+                    line.links.push(link);
+                }
+                None => lines.push(Line {
+                    from,
+                    to,
+                    focused,
+                    links: vec![link],
+                }),
             }
         }
         lines
@@ -403,8 +480,8 @@ impl Places {
     }
 }
 
-/// Trait pointillé et courbe, avec une flèche vers le vrai dossier.
-fn draw_link(painter: &Painter, ends: [(Pos2, f32); 2], center: Pos2, strength: f32) {
+/// Courbe d'un lien : seulement la partie visible, entre les bords des deux bulles.
+fn link_points(ends: [(Pos2, f32); 2], center: Pos2) -> Vec<Pos2> {
     let [(from, from_radius), (to, to_radius)] = ends;
     let middle = from + (to - from) / 2.0;
     let outward = middle - center;
@@ -419,15 +496,39 @@ fn draw_link(painter: &Painter, ends: [(Pos2, f32); 2], center: Pos2, strength: 
         let second = bend + (to - bend) * t;
         first + (second - first) * t
     };
-    // Seulement la partie visible, entre les bords des deux bulles.
-    let points: Vec<Pos2> = (0..=48)
+    (0..=48)
         .map(|step| point(step as f32 / 48.0))
         .filter(|p| p.distance(from) > from_radius + 2.0 && p.distance(to) > to_radius + 9.0)
-        .collect();
+        .collect()
+}
+
+/// Distance entre la souris et une courbe.
+fn distance_to(mouse: Pos2, points: &[Pos2]) -> f32 {
+    let distances = points.windows(2).map(|ends| {
+        let along = ends[1] - ends[0];
+        let t = (mouse - ends[0]).dot(along) / along.length_sq().max(0.01);
+        mouse.distance(ends[0] + along * t.clamp(0.0, 1.0))
+    });
+    distances.fold(f32::INFINITY, f32::min)
+}
+
+/// Pointillés qui avancent vers le vrai dossier, avec une flèche au bout.
+fn draw_link(painter: &Painter, points: &[Pos2], to: Pos2, strength: f32, bright: bool, time: f64) {
+    const DASH: f32 = 6.0;
+    const GAP: f32 = 5.0;
+    const SPEED: f64 = 22.0;
     let Some(last) = points.last() else { return };
     let tint = color::link().gamma_multiply(strength);
-    let stroke = Stroke::new(2.0, tint);
-    painter.extend(Shape::dashed_line(&points, stroke, 6.0, 5.0));
+    if bright {
+        let glow = Stroke::new(10.0, tint.gamma_multiply(0.2));
+        painter.add(Shape::line(points.to_vec(), glow));
+    }
+    let stroke = Stroke::new(if bright { 3.0 } else { 2.0 }, tint);
+    // Décalage négatif : le premier tiret sort de sous la bulle, sans à-coup.
+    let step = f64::from(DASH + GAP);
+    let offset = ((time * SPEED).rem_euclid(step) - step) as f32;
+    let dashes = Shape::dashed_line_with_offset(points, stroke, &[DASH], &[GAP], offset);
+    painter.extend(dashes);
     let forward = (to - *last).normalized();
     let side = forward.rot90() * 4.5;
     let arrow = vec![*last + forward * 8.0, *last + side, *last - side];

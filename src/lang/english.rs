@@ -626,6 +626,11 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Écrit aussi le nom des petites bulles",
         "Also writes the names of the small bubbles",
     ),
+    ("Animations", "Animations"),
+    (
+        "Décochez pour une carte fixe, qui consomme moins",
+        "Uncheck for a still map that uses less power",
+    ),
     ("Liens entre dossiers", "Links between folders"),
     (
         "Trait pointillé : un dossier qui renvoie vers un autre. Point rouge : un lien cassé.",
@@ -994,6 +999,25 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("{}, soit {} % de ce dossier", "{}, or {} % of this folder"),
     ("Liens cassés : {}", "Broken links: {}"),
     ("Cliquez pour revenir en arrière", "Click to go back"),
+    ("De « {} » vers « {} »", "From “{}” to “{}”"),
+    (
+        "Cliquez pour voir à quoi il sert",
+        "Click to see what it is for",
+    ),
+    ("Lien entre dossiers", "Link between folders"),
+    (
+        "C'est un raccourci créé dans Windows : l'ouvrir revient à ouvrir le vrai dossier.",
+        "It is a shortcut built into Windows: opening it opens the real folder.",
+    ),
+    (
+        "Les fichiers n'existent qu'une fois. Si vous supprimez le vrai dossier, le lien ne marchera plus.",
+        "The files exist only once. If you delete the real folder, the link will stop working.",
+    ),
+    ("Rangé dans {}", "Stored in {}"),
+    (
+        "Et {} de plus dans la liste des liens",
+        "And {} more in the list of links",
+    ),
     (
         "Cliquez pour voir ce qu'il contient",
         "Click to see what it contains",

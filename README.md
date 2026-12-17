@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.4.0-8298ff" alt="Version 0.4.0">
+  <img src="https://img.shields.io/badge/version-0.5.0-8298ff" alt="Version 0.5.0">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-3742aa" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/language-English%20%7C%20French-763ea6" alt="English and French">
 </p>
@@ -31,7 +31,7 @@ It runs entirely on your PC. It goes online only when you click "Check for updat
 | **Clean up** | Removes temporary files, browser caches, crash reports and game graphics caches, on every internal drive. |
 | **Disk usage** | Shows where the space went, with advice for each place, and lists your biggest files. |
 | **What grew** | Remembers the size of your folders at each scan, then shows what grew or shrank since a previous one. |
-| **Map** | Displays all your drives as a tree of bubbles. Click to go inside. Links between folders are drawn, and broken ones are flagged. |
+| **Map** | Displays all your drives as a tree of bubbles. Click to go inside. Links between folders and drives are drawn: click one to see what it is for and where it leads. Broken links are flagged. Animations can be turned off. |
 | **Drive health** | Shows the brand, model, serial number, type and size of each drive, with its temperature, wear and time powered on. Warns you when a drive reports that it may fail. |
 | **Duplicate files** | Finds files with strictly identical contents, even across drives. Likely backups are never selected for you, and files that several sound packs, projects or games each need are set aside. |
 | **Move a folder** | Sends a big folder to another internal drive and leaves a link in its place, so your apps still find it. The original is deleted only after the copy has been checked. Reversible at any time. |
@@ -58,7 +58,7 @@ Balai requires 64-bit Windows 10 or 11. Two downloads are available on the [rele
 The program is not code-signed, so Windows SmartScreen may show a warning the first time. You can check your download against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Balai-Setup-0.4.0.exe
+Get-FileHash .\Balai-Setup-0.5.0.exe
 ```
 
 ## Safety

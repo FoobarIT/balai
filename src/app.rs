@@ -1091,6 +1091,7 @@ mod tests {
             names: false,
             links: false,
             list: true,
+            animated: false,
         };
         app.disk.map = map;
         eframe::App::save(&mut app, &mut memory);
@@ -1295,6 +1296,7 @@ mod tests {
         harness.run_steps(6);
         assert!(is_shown(&harness, "Windows 2") && is_shown(&harness, "Données 4"));
         capture(&mut harness, "carte-disques");
+        a_click_on_a_line_explains_the_link(&mut harness);
         // Clic sur un dossier d'un des disques, puis retour à l'ensemble.
         click(&mut harness, "Windows 2");
         harness.run_steps(6);
@@ -1305,6 +1307,45 @@ mod tests {
         click(&mut harness, "Espace utilisé");
         assert!(is_shown(&harness, "Vue d'ensemble"));
         capture(&mut harness, "espace-disques");
+    }
+
+    /// Le trait est courbe et passe derrière des bulles : on le cherche tout du long.
+    fn a_click_on_a_line_explains_the_link(harness: &mut Window) {
+        let center = |h: &Window, name: &str| h.get_by_label(name).rect().center();
+        let (from, to) = (
+            center(harness, "Windows 2"),
+            center(harness, "Utilisateurs 1"),
+        );
+        let across = (to - from).rot90();
+        let spots = [0.9, 0.8, 0.5, 0.3].into_iter().flat_map(|part| {
+            (-60..=60).map(move |step| from + (to - from) * part + across * step as f32 / 120.0)
+        });
+        let mut found = None;
+        for spot in spots {
+            harness.hover_at(spot);
+            harness.run_steps(2);
+            if harness.output().platform_output.cursor_icon == egui::CursorIcon::PointingHand {
+                found = Some(spot);
+                break;
+            }
+        }
+        let press = |harness: &mut Window, pos| {
+            for pressed in [true, false] {
+                harness.event(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                harness.step();
+            }
+            harness.run_steps(10);
+        };
+        press(harness, found.expect("aucun trait trouvé"));
+        assert!(is_shown(harness, "Lien entre dossiers") && is_shown(harness, "Actif"));
+        capture(harness, "carte-fiche");
+        click(harness, "Fermer");
+        assert!(!is_shown(harness, "Lien entre dossiers"));
     }
 
     #[test]
@@ -1363,6 +1404,25 @@ mod tests {
         capture(&mut harness, "carte-liens");
         click(&mut harness, "Affichage");
         capture(&mut harness, "carte-affichage");
+        let redraws_soon = |h: &Window| {
+            let views = &h.output().viewport_output;
+            views[&egui::ViewportId::ROOT].repaint_delay < Duration::from_secs(1)
+        };
+        harness.get_by_label("Complet").hover();
+        harness.run_steps(6);
+        assert!(redraws_soon(&harness), "la carte bouge");
+        click(&mut harness, "Animations");
+        harness.run_steps(6);
+        assert!(
+            !redraws_soon(&harness),
+            "case décochée : plus rien ne bouge"
+        );
+        click(&mut harness, "Animations");
+        harness.run_steps(6);
+        assert!(redraws_soon(&harness));
+        // Un quart de seconde par étape : plus de trois secondes sans toucher la souris.
+        harness.run_steps(20);
+        assert!(!redraws_soon(&harness), "la carte se repose");
         click(&mut harness, "Complet");
         click(&mut harness, "Par poids");
         click(&mut harness, "Affichage");
