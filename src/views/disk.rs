@@ -156,7 +156,7 @@ impl DiskView {
     }
 
     /// Vrai si passer en administrateur accélérerait l'analyse de cet endroit.
-    fn can_go_faster(&self, root: &Path) -> bool {
+    pub fn can_go_faster(&self, root: &Path) -> bool {
         let everything = root.as_os_str().is_empty();
         let slowed = self.slowed.iter().any(|d| everything || d == root);
         slowed && !self.must_stay_open && self.recycling.is_none()
@@ -435,7 +435,7 @@ impl DiskView {
             }
         }
         if let Some(root) = faster {
-            go_faster(&ctx, &root, on_map);
+            go_faster(&ctx, &root, page_name(on_map));
         }
         if let Some(task) = &self.recycling {
             ui::progress(ui, &task.progress);
@@ -464,7 +464,7 @@ impl DiskView {
             other = ui.button(tr!("Choisir un autre endroit…")).clicked();
         });
         if faster {
-            go_faster(&ctx, Path::new(""), on_map);
+            go_faster(&ctx, Path::new(""), page_name(on_map));
         } else if all {
             self.start_all(&ctx);
         } else if other && let Some(root) = ui::pick_folder() {
@@ -847,9 +847,17 @@ fn quick_button(ui: &mut Ui) -> bool {
 }
 
 /// Laisse la place à un Balai administrateur, qui refera cette analyse.
-fn go_faster(ctx: &Context, root: &Path, on_map: bool) {
-    if winapi::restart_to_scan(root, on_map) {
+pub fn go_faster(ctx: &Context, root: &Path, page: &str) {
+    if winapi::restart_to_scan(root, page) {
         ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+}
+
+fn page_name(on_map: bool) -> &'static str {
+    if on_map {
+        winapi::MAP_PAGE
+    } else {
+        winapi::DISK_PAGE
     }
 }
 

@@ -6,7 +6,7 @@ use crate::ui::{self, color, icon, semibold};
 use crate::views::Page;
 use crate::views::blocked::BlockedView;
 use crate::views::clean::CleanView;
-use crate::views::disk::DiskView;
+use crate::views::disk::{self, DiskView};
 use crate::views::drives::DrivesView;
 use crate::views::duplicates::DuplicatesView;
 use crate::views::home::{Card, HomeAction, HomeView};
@@ -21,7 +21,7 @@ use eframe::egui::{
     TextureHandle, TextureOptions, Ui, vec2,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct App {
     /// Chargé au premier affichage.
@@ -84,8 +84,14 @@ impl App {
     }
 
     /// Commence l'analyse demandée avant de passer en administrateur.
-    pub fn resume_scan(&mut self, ctx: &Context, root: PathBuf, on_map: bool) {
+    pub fn resume_scan(&mut self, ctx: &Context, root: PathBuf, page: &str) {
+        if page == winapi::HOME_PAGE {
+            self.open(ctx, Page::Home);
+            self.home_action(ctx, HomeAction::AnalyzeAll);
+            return;
+        }
         self.disk.resume(ctx, root);
+        let on_map = page == winapi::MAP_PAGE;
         self.open(ctx, if on_map { Page::Map } else { Page::Disk });
     }
 
@@ -286,12 +292,16 @@ impl App {
     fn home_action(&mut self, ctx: &Context, action: HomeAction) {
         match action {
             HomeAction::AnalyzeAll => {
+                self.home.analyzed = true;
                 self.startup.refresh();
                 self.drives.check(ctx);
                 self.leftovers.search(ctx);
                 self.clean.measure(ctx);
                 self.duplicates.search(ctx);
                 self.disk.start_all(ctx);
+            }
+            HomeAction::AnalyzeFaster => {
+                disk::go_faster(ctx, Path::new(""), winapi::HOME_PAGE);
             }
             HomeAction::Stop => {
                 self.clean.cancel_search();
@@ -363,6 +373,7 @@ impl App {
                         }
                         ui.add_space(8.0);
                     }
+                    self.home.can_go_faster = self.disk.can_go_faster(Path::new(""));
                     if let Some(action) = self.home.ui(ui, self.cards(), self.clean.freed()) {
                         self.home_action(&ctx, action);
                     }
@@ -840,7 +851,17 @@ mod tests {
     #[test]
     fn every_page_is_in_the_menu() {
         let mut harness = open_app();
+        let faster = "Analyse rapide";
+        harness.state_mut().disk.set_slowed(Vec::new());
+        harness.run_steps(3);
+        assert!(!is_shown(&harness, faster), "rien à accélérer");
+        harness.state_mut().disk.set_slowed(vec![r"C:\".into()]);
+        harness.run_steps(3);
+        assert!(is_shown(&harness, faster));
         capture(&mut harness, "accueil");
+        harness.get_by_label(faster).hover();
+        harness.run_steps(6);
+        capture(&mut harness, "accueil-rapide");
         for label in [
             "Nettoyer",
             "Espace utilisé",

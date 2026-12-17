@@ -15,7 +15,9 @@ pub struct HomeView {
     /// `None` si Windows refuse de lister les disques.
     disks: Option<Disks>,
     /// « Analyser mon PC » a été demandé au moins une fois.
-    analyzed: bool,
+    pub analyzed: bool,
+    /// Passer en administrateur accélérerait l'analyse.
+    pub can_go_faster: bool,
 }
 
 /// Une des recherches lancées par « Analyser mon PC ».
@@ -31,6 +33,8 @@ pub struct Card {
 
 pub enum HomeAction {
     AnalyzeAll,
+    /// Pareil, après avoir relancé Balai en administrateur.
+    AnalyzeFaster,
     Stop,
     Open(Page),
     Scan(PathBuf),
@@ -41,6 +45,7 @@ impl Default for HomeView {
         Self {
             disks: Disks::new_with_refreshed_list().ok(),
             analyzed: false,
+            can_go_faster: false,
         }
     }
 }
@@ -63,7 +68,7 @@ impl HomeView {
         }
 
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            action = hero(ui, busy && started, started, freed);
+            action = hero(ui, busy && started, started, freed, self.can_go_faster);
             ui.add_space(16.0);
 
             if started {
@@ -83,9 +88,6 @@ impl HomeView {
                 action = Some(HomeAction::Scan(root));
             }
         });
-        if matches!(action, Some(HomeAction::AnalyzeAll)) {
-            self.analyzed = true;
-        }
         action
     }
 
@@ -156,7 +158,13 @@ pub fn by_gain(mut cards: Vec<Card>) -> Vec<Card> {
 }
 
 /// Grand bandeau d'accueil, avec le bouton principal.
-fn hero(ui: &mut Ui, busy: bool, started: bool, freed: u64) -> Option<HomeAction> {
+fn hero(
+    ui: &mut Ui,
+    busy: bool,
+    started: bool,
+    freed: u64,
+    can_go_faster: bool,
+) -> Option<HomeAction> {
     const HEIGHT: f32 = 156.0;
     const RADIUS: f32 = 14.0;
     let gained = tr!("Vous avez libéré {}", format_size(freed));
@@ -228,6 +236,19 @@ fn hero(ui: &mut Ui, busy: bool, started: bool, freed: u64) -> Option<HomeAction
             let button = ui::on_hero(label);
             if ui.add_sized(vec2(200.0, 40.0), button).clicked() {
                 action = Some(HomeAction::AnalyzeAll);
+            }
+            if can_go_faster {
+                ui.add_space(4.0);
+                let button = ui::on_hero_quiet(tr!("Analyse rapide"));
+                let button = ui.add_sized(vec2(160.0, 40.0), button);
+                let button = button.on_hover_text(tr!(
+                    "La même analyse, mais l'espace utilisé est mesuré bien plus vite. Les \
+                     fichiers en double prennent autant de temps. Windows demandera votre accord, \
+                     puis Balai se rouvrira en administrateur."
+                ));
+                if button.clicked() {
+                    action = Some(HomeAction::AnalyzeFaster);
+                }
             }
         });
     });

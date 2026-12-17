@@ -563,6 +563,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Analyse rapide", "Quick scan"),
     (
+        "La même analyse, mais l'espace utilisé est mesuré bien plus vite. Les fichiers en double prennent autant de temps. Windows demandera votre accord, puis Balai se rouvrira en administrateur.",
+        "The same scan, but disk usage is measured much faster. Duplicate files take just as long. Windows will ask for your approval, then Balai will reopen as administrator.",
+    ),
+    (
         "Lit directement la liste des fichiers du disque, en quelques secondes. Windows demandera votre accord, puis Balai se rouvrira en administrateur.",
         "Reads the drive's own list of files, in a few seconds. Windows will ask for your approval, then Balai will reopen as administrator.",
     ),

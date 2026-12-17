@@ -46,8 +46,7 @@ fn main() -> eframe::Result {
                     engine::winapi::UNBLOCK_OPTION => app.unblock(&cc.egui_ctx, vec![value.into()]),
                     engine::winapi::SCAN_OPTION => {
                         let root = options.next().unwrap_or_default();
-                        let on_map = value == engine::winapi::MAP_PAGE;
-                        app.resume_scan(&cc.egui_ctx, root.into(), on_map);
+                        app.resume_scan(&cc.egui_ctx, root.into(), &value);
                     }
                     _ => {}
                 }

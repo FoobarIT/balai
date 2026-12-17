@@ -88,8 +88,11 @@ pub const UNBLOCK_OPTION: &str = "--debloquer";
 /// Option de lancement : analyser un disque, en administrateur.
 pub const SCAN_OPTION: &str = "--analyser";
 
-/// Page où montrer cette analyse, au lieu de « Espace utilisé ».
+/// Pages où montrer cette analyse.
 pub const MAP_PAGE: &str = "carte";
+pub const DISK_PAGE: &str = "espace";
+/// Depuis l'accueil, c'est toute l'analyse du PC qui reprend.
+pub const HOME_PAGE: &str = "accueil";
 
 fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
@@ -1154,12 +1157,12 @@ pub fn restart_to_unblock(target: &Path) -> bool {
 }
 
 /// Pareil, en analysant cet endroit ; un chemin vide désigne tous les disques.
-pub fn restart_to_scan(root: &Path, on_map: bool) -> bool {
-    restart_with(&scan_options(root, on_map))
+/// Balai se rouvre sur `page`.
+pub fn restart_to_scan(root: &Path, page: &str) -> bool {
+    restart_with(&scan_options(root, page))
 }
 
-fn scan_options(root: &Path, on_map: bool) -> String {
-    let page = if on_map { MAP_PAGE } else { "espace" };
+fn scan_options(root: &Path, page: &str) -> String {
     format!("{SCAN_OPTION} {page} {}", quoted(root))
 }
 
@@ -1273,10 +1276,10 @@ mod tests {
         assert_eq!(options, r#"--debloquer "E:\\""#);
         let options = unblock_options(Path::new(r"E:\Mes films"));
         assert_eq!(options, r#"--debloquer "E:\Mes films""#);
-        let options = scan_options(Path::new(r"E:\"), true);
+        let options = scan_options(Path::new(r"E:\"), MAP_PAGE);
         assert_eq!(options, r#"--analyser carte "E:\\""#);
         assert_eq!(
-            scan_options(Path::new(""), false),
+            scan_options(Path::new(""), DISK_PAGE),
             r#"--analyser espace """#
         );
     }

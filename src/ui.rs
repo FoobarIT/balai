@@ -636,6 +636,14 @@ pub fn on_hero(label: &str) -> Button<'_> {
     Button::new(text.color(color::hero_left())).fill(Color32::WHITE)
 }
 
+/// Second choix du bandeau : un simple contour.
+pub fn on_hero_quiet(label: &str) -> Button<'_> {
+    let text = RichText::new(label).size(16.0).family(semibold());
+    Button::new(text.color(Color32::WHITE))
+        .fill(Color32::TRANSPARENT)
+        .stroke(Stroke::new(1.5, Color32::WHITE))
+}
+
 pub fn primary(label: &str) -> Button<'_> {
     Button::new(
         RichText::new(label)
