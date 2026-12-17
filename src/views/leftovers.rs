@@ -50,6 +50,11 @@ impl Default for LeftoversView {
 }
 
 impl LeftoversView {
+    /// Change quelque chose sur le PC en ce moment : fermer Balai couperait ce travail.
+    pub fn is_changing(&self) -> bool {
+        matches!(self.job, Some(Job::Remove(_)))
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }

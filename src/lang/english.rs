@@ -558,9 +558,15 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Endroit analysé", "Scanned place"),
     ("Rien n'est encore analysé", "Nothing has been scanned yet"),
     (
-        "Balai mesure vos dossiers pour montrer ce qui prend de la place. Cela dure quelques minutes, et rien n'est supprimé.",
-        "Balai measures your folders to show what takes up space. It takes a few minutes, and nothing is deleted.",
+        "Balai mesure vos dossiers pour montrer ce qui prend de la place. Rien n'est supprimé.",
+        "Balai measures your folders to show what takes up space. Nothing is deleted.",
     ),
+    ("Analyse rapide", "Quick scan"),
+    (
+        "Lit directement la liste des fichiers du disque, en quelques secondes. Windows demandera votre accord, puis Balai se rouvrira en administrateur.",
+        "Reads the drive's own list of files, in a few seconds. Windows will ask for your approval, then Balai will reopen as administrator.",
+    ),
+    ("Trop long ?", "Taking too long?"),
     ("Analyser tous mes disques", "Scan all my drives"),
     ("Choisir un autre endroit…", "Choose another place…"),
     (

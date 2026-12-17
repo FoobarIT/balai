@@ -118,6 +118,11 @@ impl MovingView {
         self.job = Some(Job::Work(ui::spawn(ctx, run), work));
     }
 
+    /// Change quelque chose sur le PC en ce moment : fermer Balai couperait ce travail.
+    pub fn is_changing(&self) -> bool {
+        matches!(self.job, Some(Job::Work(..)))
+    }
+
     pub fn poll(&mut self) {
         match self.job.take() {
             Some(Job::Measure(task)) => {

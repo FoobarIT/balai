@@ -99,6 +99,11 @@ impl BlockedView {
         self.run(ctx, move |progress| blocked::close_all(&programs, progress));
     }
 
+    /// Change quelque chose sur le PC en ce moment : fermer Balai couperait ce travail.
+    pub fn is_changing(&self) -> bool {
+        self.job.is_some()
+    }
+
     pub fn poll(&mut self, ctx: &Context) {
         let Some(result) = take_finished(&mut self.job) else {
             return;

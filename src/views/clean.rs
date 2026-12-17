@@ -59,6 +59,11 @@ impl CleanView {
         self.advanced = advanced;
     }
 
+    /// Change quelque chose sur le PC en ce moment : fermer Balai couperait ce travail.
+    pub fn is_changing(&self) -> bool {
+        matches!(self.job, Some(Job::Clean(_)))
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }

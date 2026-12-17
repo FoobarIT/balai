@@ -14,7 +14,7 @@ use crate::tr;
 use crate::ui::{self, color, icon, muted};
 use eframe::egui::{
     self, Align, Align2, Context, CornerRadius, FontId, Frame, Layout, PopupCloseBehavior, Rect,
-    RichText, ScrollArea, Sense, Slider, Ui,
+    RichText, ScrollArea, Sense, Slider, Ui, ViewportCommand,
     containers::menu::{MenuButton, MenuConfig},
     pos2, vec2,
 };
@@ -48,7 +48,13 @@ struct Scanned {
 
 pub struct DiskView {
     drives: Vec<PathBuf>,
+    /// Disques qu'un administrateur analyserait bien plus vite. Vide si Balai l'est déjà.
+    slowed: Vec<PathBuf>,
+    /// Une autre page travaille : ce n'est pas le moment de relancer Balai.
+    pub must_stay_open: bool,
     scanning: Option<Task<Option<Scanned>>>,
+    /// Endroit de l'analyse en cours.
+    scanned_root: PathBuf,
     recycling: Option<Task<RecycleReport>>,
     scan: Option<Scan>,
     /// Date de l'analyse affichée, en secondes.
@@ -82,9 +88,19 @@ pub struct DiskView {
 
 impl Default for DiskView {
     fn default() -> Self {
+        let drives = winapi::drives();
+        let slowed = if winapi::is_admin() {
+            Vec::new()
+        } else {
+            let readable = drives.iter().filter(|d| winapi::supports_links(d));
+            readable.cloned().collect()
+        };
         Self {
-            drives: winapi::drives(),
+            drives,
+            slowed,
+            must_stay_open: false,
             scanning: None,
+            scanned_root: PathBuf::new(),
             recycling: None,
             scan: None,
             taken: 0,
@@ -120,6 +136,7 @@ impl DiskView {
         self.refused = Refused::default();
         let drives = self.drives.clone();
         let history = self.history.clone();
+        self.scanned_root = root.clone();
         self.scanning = Some(ui::spawn(ctx, move |progress| {
             let scan = if root.as_os_str().is_empty() {
                 scan::scan_all(&drives, progress)
@@ -130,6 +147,19 @@ impl DiskView {
             let saved = history.is_some_and(|h| h.save(&scan, taken).is_ok());
             Some(Scanned { scan, taken, saved })
         }));
+    }
+
+    /// Analyse demandée juste avant le passage en administrateur.
+    pub fn resume(&mut self, ctx: &Context, root: PathBuf) {
+        let known = self.drives.contains(&root);
+        self.start(ctx, if known { root } else { PathBuf::new() });
+    }
+
+    /// Vrai si passer en administrateur accélérerait l'analyse de cet endroit.
+    fn can_go_faster(&self, root: &Path) -> bool {
+        let everything = root.as_os_str().is_empty();
+        let slowed = self.slowed.iter().any(|d| everything || d == root);
+        slowed && !self.must_stay_open && self.recycling.is_none()
     }
 
     /// Tous les disques internes, réunis sur la même carte.
@@ -160,6 +190,11 @@ impl DiskView {
     #[cfg(test)]
     pub fn set_drives(&mut self, drives: Vec<PathBuf>) {
         self.drives = drives;
+    }
+
+    #[cfg(test)]
+    pub fn set_slowed(&mut self, drives: Vec<PathBuf>) {
+        self.slowed = drives;
     }
 
     pub fn set_advanced(&mut self, advanced: bool) {
@@ -311,7 +346,7 @@ impl DiskView {
             tr!("Où est passée la place, et ce que vous pouvez y faire."),
         );
 
-        self.source_bar(ui);
+        self.source_bar(ui, false);
         let Some(scan) = &self.scan else {
             return;
         };
@@ -347,23 +382,29 @@ impl DiskView {
     }
 
     /// Choix de l'endroit analysé, commun aux pages Espace utilisé et Carte.
-    fn source_bar(&mut self, ui: &mut Ui) {
+    fn source_bar(&mut self, ui: &mut Ui, on_map: bool) {
         let ctx = ui.ctx().clone();
         if self.scan.is_none() && !self.busy() {
             if let Some(message) = &self.message {
                 ui::notice(ui, color::accent(), message);
             }
-            self.first_choice(ui);
+            self.first_choice(ui, on_map);
             return;
         }
         let idle = !self.busy();
         let current = self.scan.as_ref().map(|s| s.root.clone());
-        let (mut start, mut again) = (None, false);
+        let (mut start, mut again, mut faster) = (None, false, None);
+        let shown = current
+            .clone()
+            .filter(|root| idle && self.can_go_faster(root));
         ui.add_enabled_ui(idle, |ui| {
             ui::row(
                 ui,
                 |ui| {
                     again = current.is_some() && ui.button(tr!("Refaire l'analyse")).clicked();
+                    if shown.is_some() && quick_button(ui) {
+                        faster = shown;
+                    }
                 },
                 |ui| {
                     let root = current.as_deref().unwrap_or(Path::new(""));
@@ -384,6 +425,17 @@ impl DiskView {
 
         if let Some(task) = &self.scanning {
             ui::progress(ui, &task.progress);
+            if self.can_go_faster(&self.scanned_root) {
+                ui.horizontal(|ui| {
+                    ui.label(muted(tr!("Trop long ?")));
+                    if quick_button(ui) {
+                        faster = Some(self.scanned_root.clone());
+                    }
+                });
+            }
+        }
+        if let Some(root) = faster {
+            go_faster(&ctx, &root, on_map);
         }
         if let Some(task) = &self.recycling {
             ui::progress(ui, &task.progress);
@@ -395,20 +447,25 @@ impl DiskView {
     }
 
     /// Avant la première analyse : un seul grand bouton, au centre.
-    fn first_choice(&mut self, ui: &mut Ui) {
+    fn first_choice(&mut self, ui: &mut Ui, on_map: bool) {
         let ctx = ui.ctx().clone();
         let title = tr!("Rien n'est encore analysé");
         let text = tr!(
-            "Balai mesure vos dossiers pour montrer ce qui prend de la place. Cela dure quelques \
-             minutes, et rien n'est supprimé."
+            "Balai mesure vos dossiers pour montrer ce qui prend de la place. Rien n'est supprimé."
         );
-        let (mut all, mut other) = (false, false);
+        let can_go_faster = self.can_go_faster(Path::new(""));
+        let (mut all, mut other, mut faster) = (false, false, false);
         ui::empty_page(ui, icon::DISK, title, text, |ui| {
             let button = ui::primary_large(tr!("Analyser tous mes disques"));
             all = ui.add_sized(vec2(260.0, 44.0), button).clicked();
+            if can_go_faster {
+                faster = quick_button(ui);
+            }
             other = ui.button(tr!("Choisir un autre endroit…")).clicked();
         });
-        if all {
+        if faster {
+            go_faster(&ctx, Path::new(""), on_map);
+        } else if all {
             self.start_all(&ctx);
         } else if other && let Some(root) = ui::pick_folder() {
             self.start(&ctx, root);
@@ -536,7 +593,7 @@ impl DiskView {
             tr!("Carte"),
             tr!("Vos dossiers en un coup d'œil. Cliquez sur une bulle pour y entrer."),
         );
-        self.source_bar(ui);
+        self.source_bar(ui, true);
         let Some(scan) = &self.scan else { return };
 
         let (node, path) = current_folder(scan, &mut self.location);
@@ -778,6 +835,22 @@ fn map_options(ui: &mut Ui, options: &mut MapOptions) {
     });
     ui::checkbox(ui, &mut options.animated, tr!("Animations"))
         .on_hover_text(tr!("Décochez pour une carte fixe, qui consomme moins"));
+}
+
+fn quick_button(ui: &mut Ui) -> bool {
+    ui.button(tr!("Analyse rapide"))
+        .on_hover_text(tr!(
+            "Lit directement la liste des fichiers du disque, en quelques secondes. Windows \
+             demandera votre accord, puis Balai se rouvrira en administrateur."
+        ))
+        .clicked()
+}
+
+/// Laisse la place à un Balai administrateur, qui refera cette analyse.
+fn go_faster(ctx: &Context, root: &Path, on_map: bool) {
+    if winapi::restart_to_scan(root, on_map) {
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
 }
 
 /// Renvoie le lien survolé, et l'endroit où l'utilisateur veut aller.

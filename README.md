@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.5.2-8298ff" alt="Version 0.5.2">
+  <img src="https://img.shields.io/badge/version-0.6.0-8298ff" alt="Version 0.6.0">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-3742aa" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/language-English%20%7C%20French-763ea6" alt="English and French">
 </p>
@@ -31,6 +31,7 @@ It runs entirely on your PC. It goes online only to ask GitHub for the latest ve
 | **Clean up** | Removes temporary files, browser caches, crash reports and game graphics caches, on every internal drive. |
 | **Disk usage** | Shows where the space went, with advice for each place, and lists your biggest files. |
 | **What grew** | Remembers the size of your folders at each scan, then shows what grew or shrank since a previous one. |
+| **Quick scan** | Reads the drive's own list of files instead of opening every folder one by one, which is much faster. Offered on the Disk usage and Map pages. Needs administrator rights and an NTFS drive; without them, Balai scans folder by folder. |
 | **Map** | Displays all your drives as a tree of bubbles. Click to go inside. Links between folders and drives are drawn: click one to see what it is for and where it leads. Broken links are flagged. Animations can be turned off. |
 | **Drive health** | Shows the brand, model, serial number, type and size of each drive, with its temperature, wear and time powered on. Warns you when a drive reports that it may fail. |
 | **Duplicate files** | Finds files with strictly identical contents, even across drives. Likely backups are never selected for you, and files that several sound packs, projects or games each need are set aside. |
@@ -58,7 +59,7 @@ Balai requires 64-bit Windows 10 or 11. Two downloads are available on the [rele
 The program is not code-signed, so Windows SmartScreen may show a warning the first time. You can check your download against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Balai-Setup-0.5.2.exe
+Get-FileHash .\Balai-Setup-0.6.0.exe
 ```
 
 ## Safety
@@ -97,6 +98,7 @@ Software installed for every account requires administrator rights: Balai restar
 - Move a folder is new and has had little testing: try it with a small folder first. It refuses installed software, app settings, OneDrive and your main folders. A moved folder takes the access rights of its new drive, so other accounts on the PC may be able to open it.
 - Force delete cannot release a file that Windows itself has loaded. Restart the PC, then try again.
 - On Windows 11, the right-click entry is under "Show more options".
+- Quick scan is new and has had little testing. It only reads the drive, and falls back to the usual scan if anything looks wrong. A file changed in the last few seconds may be missed.
 - Network and USB drives are not included in the overall scan.
 - Folder sizes are the sums of file sizes. `C:\Windows` is overestimated, because it shares files through hard links.
 

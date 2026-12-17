@@ -119,6 +119,11 @@ impl UninstallView {
         self.job = Some(Job::Uninstall(Box::new(software), task));
     }
 
+    /// Change quelque chose sur le PC en ce moment : fermer Balai couperait ce travail.
+    pub fn is_changing(&self) -> bool {
+        matches!(self.job, Some(Job::Uninstall(..) | Job::Clean(_)))
+    }
+
     pub fn poll(&mut self, ctx: &Context) {
         let crash = tr!("Une erreur interne a interrompu l'opération.");
         match &self.job {

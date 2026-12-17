@@ -300,10 +300,14 @@ pub fn belongs_to_software(path: &Path) -> bool {
 /// Fichier « en ligne uniquement » (OneDrive…) : il n'occupe pas le disque, et
 /// le lire déclencherait son téléchargement.
 pub fn is_cloud_only(meta: &std::fs::Metadata) -> bool {
+    attributes_cloud_only(meta.file_attributes())
+}
+
+pub fn attributes_cloud_only(attributes: u32) -> bool {
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
     const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
-    meta.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+    attributes & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
 }
 
 /// Ouvre un dossier dans l'Explorateur.

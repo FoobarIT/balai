@@ -1,11 +1,13 @@
 //! Parcours d'un dossier et calcul de l'espace occupé.
 
+use super::mft::{self, Table};
 use super::task::Progress;
 use super::util;
 use crate::msg;
 use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
+use std::io::ErrorKind;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -80,9 +82,7 @@ struct Shared<'a> {
 
 /// Renvoie `None` si l'analyse a été annulée.
 pub fn scan(root: &Path, progress: &Progress) -> Option<Scan> {
-    run(root, progress, |shared| {
-        walk(root, root.display().to_string(), shared)
-    })
+    run(root, progress, |shared| measure(root, shared))
 }
 
 /// Analyse plusieurs disques à la fois, réunis dans un seul arbre.
@@ -90,7 +90,7 @@ pub fn scan_all(drives: &[PathBuf], progress: &Progress) -> Option<Scan> {
     run(Path::new(""), progress, |shared| {
         let mut children: Vec<Node> = drives
             .par_iter()
-            .map(|drive| walk(drive, drive.display().to_string(), shared))
+            .map(|drive| measure(drive, shared))
             .collect();
         children.sort_by_key(|c| Reverse(c.size));
         Node {
@@ -130,6 +130,63 @@ fn run(root: &Path, progress: &Progress, work: impl FnOnce(&Shared) -> Node) -> 
     })
 }
 
+/// Un disque entier se lit d'un bloc si Windows le permet ; sinon, dossier par dossier.
+fn measure(root: &Path, shared: &Shared) -> Node {
+    let name = root.display().to_string();
+    match mft::read(root, shared.progress) {
+        Some(table) => from_table(&table, mft::ROOT, root, name, shared),
+        None => walk(root, name, shared),
+    }
+}
+
+/// Comme `walk`, avec les mêmes règles, mais à partir de la table du disque.
+fn from_table(table: &Table, folder: u32, path: &Path, name: String, shared: &Shared) -> Node {
+    let mut node = Node {
+        name,
+        ..Node::default()
+    };
+    if shared.progress.cancelled() {
+        return node;
+    }
+    let mut subdirs = Vec::new();
+    for child in table.children(folder) {
+        let facts = child.facts;
+        if facts.is_link() {
+            if let Some(link) = read_link(&path.join(child.name), facts.attributes) {
+                shared.links.lock().unwrap().push(link);
+            }
+            continue;
+        }
+        if facts.folder {
+            subdirs.push((child.id, child.name));
+            continue;
+        }
+        let mut size = if facts.is_cloud_only() { 0 } else { facts.size };
+        if size >= shared.big_min.load(Relaxed) {
+            let file = path.join(child.name);
+            // La table a parfois quelques secondes de retard sur Windows.
+            match std::fs::symlink_metadata(&file) {
+                Ok(meta) => size = meta.len(),
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(_) => {}
+            }
+            shared.remember_big(BigFile {
+                size,
+                path: file,
+                modified: facts.modified(),
+            });
+        }
+        node.files += 1;
+        node.own_size += size;
+    }
+    node.children = subdirs
+        .into_par_iter()
+        .map(|(id, name)| from_table(table, id, &path.join(name), name.to_owned(), shared))
+        .collect();
+    node.add_up();
+    node
+}
+
 fn walk(path: &Path, name: String, shared: &Shared) -> Node {
     let mut node = Node {
         name,
@@ -149,7 +206,7 @@ fn walk(path: &Path, name: String, shared: &Shared) -> Node {
         let Ok(meta) = entry.metadata() else { continue };
         // Liens et jonctions : les suivre compterait deux fois, ou bouclerait.
         if meta.is_symlink() {
-            if let Some(link) = read_link(&entry.path(), &meta) {
+            if let Some(link) = read_link(&entry.path(), meta.file_attributes()) {
                 shared.links.lock().unwrap().push(link);
             }
             continue;
@@ -178,16 +235,13 @@ fn walk(path: &Path, name: String, shared: &Shared) -> Node {
         .into_par_iter()
         .map(|(path, name)| walk(&path, name, shared))
         .collect();
-    node.size = node.own_size + node.children.iter().map(|c| c.size).sum::<u64>();
-    node.files += node.children.iter().map(|c| c.files).sum::<u64>();
-    node.children.sort_by_key(|c| Reverse(c.size));
+    node.add_up();
     node
 }
 
-fn read_link(path: &Path, meta: &std::fs::Metadata) -> Option<Link> {
+fn read_link(path: &Path, attributes: u32) -> Option<Link> {
     const DIRECTORY: u32 = 0x10;
     const HIDDEN_AND_SYSTEM: u32 = 0x6;
-    let attributes = meta.file_attributes();
     if attributes & DIRECTORY == 0 {
         return None;
     }
@@ -293,6 +347,13 @@ impl Scan {
 }
 
 impl Node {
+    /// Ajoute les sous-dossiers, une fois tous mesurés.
+    fn add_up(&mut self) {
+        self.size = self.own_size + self.children.iter().map(|c| c.size).sum::<u64>();
+        self.files += self.children.iter().map(|c| c.files).sum::<u64>();
+        self.children.sort_by_key(|c| Reverse(c.size));
+    }
+
     fn forget(&mut self, parts: &[String], size: u64) {
         self.size = self.size.saturating_sub(size);
         self.files = self.files.saturating_sub(1);
@@ -328,6 +389,38 @@ mod tests {
         assert_eq!(scan.tree.files, 4);
         let names: Vec<_> = scan.tree.children.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["a", "b"]);
+    }
+
+    #[test]
+    fn table_and_folders_give_the_same_tree() {
+        let disk = TempDir::new();
+        let table = mft::tests::read_image(&mft::tests::example_disk(&disk)).unwrap();
+        // Les mêmes fichiers que sur le disque d'exemple, dans un vrai dossier.
+        let dir = TempDir::new();
+        dir.file("copie.jpg", &[0; 7000]);
+        dir.file("Été à la mer/a.jpg", &[0; 7000]);
+        dir.file("Été à la mer/b.txt", &[0; 5]);
+        std::fs::create_dir_all(dir.0.join("x/y")).unwrap();
+        let real = dir.0.join("Été à la mer");
+        junction(&dir.0.join("lien"), &real);
+
+        let progress = Progress::default();
+        let walked = run(&dir.0, &progress, |shared| {
+            walk(&dir.0, "disque".into(), shared)
+        });
+        let read = run(&dir.0, &progress, |shared| {
+            from_table(&table, mft::ROOT, &dir.0, "disque".into(), shared)
+        });
+        let (walked, read) = (walked.unwrap(), read.unwrap());
+        fn describe(node: &Node) -> String {
+            let children: Vec<_> = node.children.iter().map(describe).collect();
+            format!("{} {} {children:?}", node.name, node.size)
+        }
+        assert_eq!(describe(&read.tree), describe(&walked.tree));
+        // Le fichier resté en ligne compte, mais ne pèse rien.
+        assert_eq!(read.tree.files, walked.tree.files + 1);
+        assert_eq!(read.links.len(), 1);
+        assert_eq!(read.links[0].target, real);
     }
 
     #[test]

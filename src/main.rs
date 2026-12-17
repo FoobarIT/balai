@@ -44,6 +44,11 @@ fn main() -> eframe::Result {
                 match option.as_str() {
                     engine::winapi::UNINSTALL_OPTION => app.resume_uninstall(&cc.egui_ctx, value),
                     engine::winapi::UNBLOCK_OPTION => app.unblock(&cc.egui_ctx, vec![value.into()]),
+                    engine::winapi::SCAN_OPTION => {
+                        let root = options.next().unwrap_or_default();
+                        let on_map = value == engine::winapi::MAP_PAGE;
+                        app.resume_scan(&cc.egui_ctx, root.into(), on_map);
+                    }
                     _ => {}
                 }
             }

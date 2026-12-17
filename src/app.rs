@@ -83,6 +83,12 @@ impl App {
         self.open(ctx, Page::Uninstall);
     }
 
+    /// Commence l'analyse demandée avant de passer en administrateur.
+    pub fn resume_scan(&mut self, ctx: &Context, root: PathBuf, on_map: bool) {
+        self.disk.resume(ctx, root);
+        self.open(ctx, if on_map { Page::Map } else { Page::Disk });
+    }
+
     /// Vérifie la santé des disques en arrière-plan, pour prévenir dès l'accueil.
     pub fn check_drives(&mut self, ctx: &Context) {
         self.drives.check(ctx);
@@ -320,6 +326,12 @@ impl App {
         self.leftovers.poll(&ctx);
         self.uninstall.poll(&ctx);
         self.updates.poll();
+        self.disk.must_stay_open = self.clean.is_changing()
+            || self.duplicates.is_changing()
+            || self.blocked.is_changing()
+            || self.moving.is_changing()
+            || self.leftovers.is_changing()
+            || self.uninstall.is_changing();
         if self.disk.take_uninstall_request() {
             self.open(&ctx, Page::Uninstall);
         }
@@ -1323,12 +1335,20 @@ mod tests {
         let mut harness = open_app();
         click(&mut harness, "Carte");
         capture(&mut harness, "carte-vide");
+        let faster = "Analyse rapide";
+        harness.state_mut().disk.set_slowed(Vec::new());
+        harness.run_steps(3);
+        assert!(!is_shown(&harness, faster), "déjà administrateur");
         let paths = drives.iter().map(|d| d.0.clone()).collect();
         harness.state_mut().disk.set_drives(paths);
         click(&mut harness, "Analyser tous mes disques");
         wait_for(&mut harness, "Utilisateurs 1");
         harness.run_steps(6);
         assert!(is_shown(&harness, "Windows 2") && is_shown(&harness, "Données 4"));
+        let slowed = vec![drives[0].0.clone()];
+        harness.state_mut().disk.set_slowed(slowed);
+        harness.run_steps(3);
+        assert!(is_shown(&harness, faster));
         capture(&mut harness, "carte-disques");
         a_click_on_a_line_explains_the_link(&mut harness);
         // Clic sur un dossier d'un des disques, puis retour à l'ensemble.

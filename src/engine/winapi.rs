@@ -85,6 +85,12 @@ pub const UNINSTALL_OPTION: &str = "--desinstaller";
 /// Option de lancement : chercher ce qui bloque un fichier, en administrateur.
 pub const UNBLOCK_OPTION: &str = "--debloquer";
 
+/// Option de lancement : analyser un disque, en administrateur.
+pub const SCAN_OPTION: &str = "--analyser";
+
+/// Page où montrer cette analyse, au lieu de « Espace utilisé ».
+pub const MAP_PAGE: &str = "carte";
+
 fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
@@ -1147,11 +1153,25 @@ pub fn restart_to_unblock(target: &Path) -> bool {
     restart_with(&unblock_options(target))
 }
 
+/// Pareil, en analysant cet endroit ; un chemin vide désigne tous les disques.
+pub fn restart_to_scan(root: &Path, on_map: bool) -> bool {
+    restart_with(&scan_options(root, on_map))
+}
+
+fn scan_options(root: &Path, on_map: bool) -> String {
+    let page = if on_map { MAP_PAGE } else { "espace" };
+    format!("{SCAN_OPTION} {page} {}", quoted(root))
+}
+
 fn unblock_options(target: &Path) -> String {
+    format!("{UNBLOCK_OPTION} {}", quoted(target))
+}
+
+fn quoted(target: &Path) -> String {
     let path = target.display().to_string();
     // Une barre finale (« E:\ ») annulerait le guillemet qui la suit.
     let end = if path.ends_with('\\') { "\\" } else { "" };
-    format!("{UNBLOCK_OPTION} \"{path}{end}\"")
+    format!("\"{path}{end}\"")
 }
 
 fn restart_with(options: &str) -> bool {
@@ -1253,6 +1273,12 @@ mod tests {
         assert_eq!(options, r#"--debloquer "E:\\""#);
         let options = unblock_options(Path::new(r"E:\Mes films"));
         assert_eq!(options, r#"--debloquer "E:\Mes films""#);
+        let options = scan_options(Path::new(r"E:\"), true);
+        assert_eq!(options, r#"--analyser carte "E:\\""#);
+        assert_eq!(
+            scan_options(Path::new(""), false),
+            r#"--analyser espace """#
+        );
     }
 
     #[test]

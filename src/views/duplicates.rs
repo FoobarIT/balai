@@ -81,6 +81,11 @@ impl DuplicatesView {
         }
     }
 
+    /// Change quelque chose sur le PC en ce moment : fermer Balai couperait ce travail.
+    pub fn is_changing(&self) -> bool {
+        self.recycling.is_some()
+    }
+
     pub fn busy(&self) -> bool {
         self.searching.is_some() || self.recycling.is_some()
     }
