@@ -10,6 +10,7 @@ pub mod drives;
 pub mod duplicates;
 pub mod history;
 pub mod leftovers;
+pub mod moving;
 pub mod places;
 pub mod scan;
 pub mod startup;

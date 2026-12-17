@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.3.1-8298ff" alt="Version 0.3.1">
+  <img src="https://img.shields.io/badge/version-0.4.0-8298ff" alt="Version 0.4.0">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-3742aa" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/language-English%20%7C%20French-763ea6" alt="English and French">
 </p>
@@ -34,6 +34,7 @@ It runs entirely on your PC. It goes online only when you click "Check for updat
 | **Map** | Displays all your drives as a tree of bubbles. Click to go inside. Links between folders are drawn, and broken ones are flagged. |
 | **Drive health** | Shows the brand, model, serial number, type and size of each drive, with its temperature, wear and time powered on. Warns you when a drive reports that it may fail. |
 | **Duplicate files** | Finds files with strictly identical contents, even across drives. Likely backups are never selected for you, and files that several sound packs, projects or games each need are set aside. |
+| **Move a folder** | Sends a big folder to another internal drive and leaves a link in its place, so your apps still find it. The original is deleted only after the copy has been checked. Reversible at any time. |
 | **Force delete** | Deletes a file or folder that Windows refuses to delete: closes the programs using it, then moves it to the Recycle Bin. Also available by right-clicking in File Explorer. |
 | **Uninstall** | Runs the software's own uninstaller, then looks for what it left behind. Can also do without an uninstaller that is missing or broken. Microsoft Store apps are included. |
 | **Leftover apps** | Finds software that is gone but still listed by Windows. This is a tab of the Uninstall page. |
@@ -57,13 +58,14 @@ Balai requires 64-bit Windows 10 or 11. Two downloads are available on the [rele
 The program is not code-signed, so Windows SmartScreen may show a warning the first time. You can check your download against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Balai-Setup-0.3.1.exe
+Get-FileHash .\Balai-Setup-0.4.0.exe
 ```
 
 ## Safety
 
 - Nothing is deleted without confirmation. Buttons that delete for good are red; those you can undo are purple.
 - Duplicates, big files and software leftovers go to the Recycle Bin. **Two exceptions delete for good: the Clean up page, and the data of Microsoft Store apps.**
+- Moving a folder copies it, compares every file, then replaces the original with a link. If the power goes out halfway, Balai restores the folder the next time it opens.
 - One copy of each duplicate is always kept, and a file that changed since the search is left alone.
 - Registry entries are saved as `.reg` files in `%LOCALAPPDATA%\Balai\Sauvegardes` before they are removed. Double-click one to restore it. Scheduled tasks are saved as `.xml` files.
 - Symbolic links and junctions are never followed, and online-only OneDrive files are not downloaded.
@@ -92,6 +94,7 @@ Software installed for every account requires administrator rights: Balai restar
 - Removing Microsoft Store apps is new and has had little testing. The Microsoft Store itself and the parts other apps rely on are not offered.
 - Drive health relies on what the drive reports. Many USB sticks and external drives report nothing, and a healthy drive can still fail without warning.
 - Balai cannot know for sure whether a duplicate is useful. It sets aside files that look needed in several places, so a real duplicate in an unusual format may be among them.
+- Move a folder is new and has had little testing: try it with a small folder first. It refuses installed software, app settings, OneDrive and your main folders. A moved folder takes the access rights of its new drive, so other accounts on the PC may be able to open it.
 - Force delete cannot release a file that Windows itself has loaded. Restart the PC, then try again.
 - On Windows 11, the right-click entry is under "Show more options".
 - Network and USB drives are not included in the overall scan.

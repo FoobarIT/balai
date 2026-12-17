@@ -8,9 +8,7 @@ use crate::engine::winapi;
 use crate::lang;
 use crate::tr;
 use crate::ui::{self, color, icon, muted, semibold};
-use eframe::egui::{
-    self, Align, Context, Layout, RichText, ScrollArea, Sense, Shape, Stroke, Ui, vec2,
-};
+use eframe::egui::{self, Context, RichText, ScrollArea, Ui, vec2};
 use std::path::{Path, PathBuf};
 
 const FILES_SHOWN: usize = 3;
@@ -335,19 +333,13 @@ impl BlockedView {
             self.accepted = false;
             self.run(&ui.ctx().clone(), |_| {});
         }
-        let (dropped, hovering) = ui.input(|input| {
-            let mut files = input.raw.dropped_files.iter();
-            (
-                files.next().map(|f| f.path().to_path_buf()),
-                !input.raw.hovered_files.is_empty(),
-            )
-        });
+        let (dropped, hovering) = ui::dropped(ui);
         if self.target.is_none() && idle {
             if let Some(message) = &self.message {
                 ui::notice(ui, color::accent(), message);
                 ui.add_space(8.0);
             }
-            chosen = drop_zone(ui, hovering);
+            chosen = choose_target(ui, hovering);
         } else if hovering {
             ui::notice(ui, color::accent(), tr!("Lâchez-le ici."));
         }
@@ -370,47 +362,16 @@ fn is_recoverable(path: &Path) -> bool {
 }
 
 /// Grande zone où lâcher l'élément à supprimer, ou le choisir.
-fn drop_zone(ui: &mut Ui, hovering: bool) -> Option<PathBuf> {
-    let size = vec2(ui.available_width(), 300.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let (fill, tint) = if hovering {
-        (color::card_hover(), color::accent())
-    } else {
-        (color::card(), color::muted())
-    };
-    ui.painter().rect_filled(rect, 12, fill);
-    // Windows interdit de glisser un fichier vers un logiciel administrateur.
-    let can_drop = !winapi::is_admin();
-    if can_drop {
-        let edge = rect.shrink(1.0);
-        let corners = [
-            edge.left_top(),
-            edge.right_top(),
-            edge.right_bottom(),
-            edge.left_bottom(),
-            edge.left_top(),
-        ];
-        let dashes = Shape::dashed_line(&corners, Stroke::new(1.5, tint), 8.0, 6.0);
-        ui.painter().extend(dashes);
-    }
+fn choose_target(ui: &mut Ui, hovering: bool) -> Option<PathBuf> {
     let mut chosen = None;
-    let layout = Layout::top_down(Align::Center);
-    ui::place(ui, rect.shrink(24.0), layout, |ui| {
-        ui.add_space(16.0);
-        ui.label(ui::icon(icon::LOCKED, 40.0).color(color::accent()));
-        ui.add_space(8.0);
-        let title = if hovering {
-            tr!("Lâchez-le ici.")
-        } else if can_drop {
-            tr!("Glissez ici ce que Windows refuse de supprimer")
-        } else {
-            tr!("Choisissez ce que Windows refuse de supprimer")
-        };
-        ui.label(RichText::new(title).size(20.0).family(semibold()));
-        ui.label(muted(tr!(
-            "Un fichier ou un dossier. Rien n'est supprimé sans votre accord."
-        )));
-        ui.add_space(14.0);
+    // Windows interdit de glisser un fichier vers un logiciel administrateur.
+    let title = if winapi::is_admin() {
+        tr!("Choisissez ce que Windows refuse de supprimer")
+    } else {
+        tr!("Glissez ici ce que Windows refuse de supprimer")
+    };
+    let text = tr!("Un fichier ou un dossier. Rien n'est supprimé sans votre accord.");
+    ui::drop_zone(ui, 300.0, hovering, icon::LOCKED, title, text, |ui| {
         let button = ui::primary_large(tr!("Choisir un fichier…"));
         if ui.add_sized(vec2(240.0, 42.0), button).clicked() {
             chosen = ui::pick_file();

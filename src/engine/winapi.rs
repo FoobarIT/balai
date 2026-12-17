@@ -29,8 +29,10 @@ use windows::Win32::Networking::WinHttp::{
     WinHttpSetTimeouts,
 };
 use windows::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, GetDriveTypeW, GetFileInformationByHandle, GetFileVersionInfoSizeW,
-    GetFileVersionInfoW, GetVolumeInformationW, VerQueryValueW,
+    BY_HANDLE_FILE_INFORMATION, COPY_FILE_FAIL_IF_EXISTS, COPYPROGRESSROUTINE_PROGRESS,
+    CopyFileExW, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle,
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, GetVolumeInformationW,
+    LPPROGRESS_ROUTINE_CALLBACK_REASON, PROGRESS_CANCEL, PROGRESS_CONTINUE, VerQueryValueW,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -114,6 +116,125 @@ pub fn volume_serial(path: &Path) -> Option<u32> {
     }
     .ok()?;
     Some(serial)
+}
+
+/// Le lien laissé par un déplacement demande NTFS, le format habituel d'un disque interne.
+pub fn supports_links(path: &Path) -> bool {
+    let root: PathBuf = path.components().take(2).collect();
+    let root = wide(&root);
+    let mut format = [0u16; 32];
+    // SAFETY : `root` finit par un zéro ; `format` vit pendant l'appel, qui en connaît la taille.
+    let answer = unsafe {
+        let root = PCWSTR(root.as_ptr());
+        GetVolumeInformationW(root, None, None, None, None, Some(&mut format))
+    };
+    let length = format.iter().position(|&c| c == 0).unwrap_or(0);
+    answer.is_ok() && String::from_utf16_lossy(&format[..length]) == "NTFS"
+}
+
+/// Octets que ce compte peut encore écrire sur le disque de ce dossier.
+pub fn free_space(folder: &Path) -> Option<u64> {
+    let folder = wide(folder);
+    let mut free = 0;
+    // SAFETY : `folder` finit par un zéro, et `free` vit pendant l'appel.
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(folder.as_ptr()), Some(&mut free), None, None) }.ok()?;
+    Some(free)
+}
+
+/// Chemin complet sans limite de longueur.
+fn wide_long(path: &Path) -> Vec<u16> {
+    let prefix = r"\\?\".encode_utf16();
+    prefix.chain(wide(path)).collect()
+}
+
+struct CopyWatch<'a> {
+    progress: &'a Progress,
+    counted: i64,
+}
+
+unsafe extern "system" fn watch_copy(
+    _size: i64,
+    copied: i64,
+    _stream_size: i64,
+    _stream_copied: i64,
+    _stream: u32,
+    _reason: LPPROGRESS_ROUTINE_CALLBACK_REASON,
+    _from: HANDLE,
+    _to: HANDLE,
+    watch: *const std::ffi::c_void,
+) -> COPYPROGRESSROUTINE_PROGRESS {
+    // SAFETY : c'est le `CopyWatch` confié à CopyFileExW, qui rappelle depuis le même fil.
+    let watch = unsafe { &mut *watch.cast_mut().cast::<CopyWatch>() };
+    watch
+        .progress
+        .add(0, (copied - watch.counted).max(0) as u64);
+    watch.counted = copied;
+    if watch.progress.cancelled() {
+        PROGRESS_CANCEL
+    } else {
+        PROGRESS_CONTINUE
+    }
+}
+
+/// Copie un fichier avec ses dates et ses attributs. S'arrête si l'on annule.
+pub fn copy_file(from: &Path, to: &Path, progress: &Progress) -> std::io::Result<()> {
+    let (from, to) = (wide_long(from), wide_long(to));
+    let mut watch = CopyWatch {
+        progress,
+        counted: 0,
+    };
+    // SAFETY : les deux chemins finissent par un zéro ; `watch` vit pendant l'appel.
+    unsafe {
+        CopyFileExW(
+            PCWSTR(from.as_ptr()),
+            PCWSTR(to.as_ptr()),
+            Some(watch_copy),
+            Some((&raw mut watch).cast()),
+            None,
+            COPY_FILE_FAIL_IF_EXISTS,
+        )
+    }?;
+    progress.add(1, 0);
+    Ok(())
+}
+
+/// Transforme un dossier vide en lien vers un autre. Aucun droit particulier n'est demandé.
+pub fn make_junction(link: &Path, target: &Path) -> std::io::Result<()> {
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x9_00A4;
+    const MOUNT_POINT: u32 = 0xA000_0003;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const OPEN_FOLDER_ITSELF: u32 = 0x0200_0000 | 0x0020_0000;
+    let shown: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let prefix = r"\??\".encode_utf16();
+    let real: Vec<u16> = prefix.chain(shown.iter().copied()).collect();
+    let (real_size, shown_size) = (real.len() as u16 * 2, shown.len() as u16 * 2);
+    // REPARSE_DATA_BUFFER : taille, position et longueur des deux noms, puis les noms.
+    let mut data = words(&[MOUNT_POINT]);
+    let length = 8 + real_size + 2 + shown_size + 2;
+    for value in [length, 0, 0, real_size, real_size + 2, shown_size] {
+        data.extend(value.to_le_bytes());
+    }
+    for unit in real.iter().chain([&0]).chain(&shown).chain([&0]) {
+        data.extend(unit.to_le_bytes());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.access_mode(GENERIC_WRITE);
+    let folder = options.custom_flags(OPEN_FOLDER_ITSELF).open(link)?;
+    let mut answer = 0;
+    // SAFETY : `folder` reste ouvert, et la taille annoncée est celle de `data`.
+    unsafe {
+        DeviceIoControl(
+            HANDLE(folder.as_raw_handle()),
+            FSCTL_SET_REPARSE_POINT,
+            Some(data.as_ptr().cast()),
+            data.len() as u32,
+            None,
+            0,
+            Some(&mut answer),
+            None,
+        )
+    }?;
+    Ok(())
 }
 
 /// (nombre d'éléments, octets) dans la Corbeille de ce disque.

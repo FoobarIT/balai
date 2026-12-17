@@ -13,8 +13,10 @@ use crate::lang;
 use crate::tr;
 use crate::ui::{self, color, icon, muted};
 use eframe::egui::{
-    self, Align, Align2, Context, CornerRadius, FontId, Frame, Layout, Rect, RichText, ScrollArea,
-    Sense, Slider, Ui, pos2, vec2,
+    self, Align, Align2, Context, CornerRadius, FontId, Frame, Layout, PopupCloseBehavior, Rect,
+    RichText, ScrollArea, Sense, Slider, Ui,
+    containers::menu::{MenuButton, MenuConfig},
+    pos2, vec2,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -272,6 +274,10 @@ impl DiskView {
         self.growth = since.map(|since| history.compare(scan, since));
     }
 
+    pub fn scan(&self) -> Option<&Scan> {
+        self.scan.as_ref()
+    }
+
     pub fn has_history(&self) -> bool {
         self.history.as_ref().is_some_and(|h| !h.is_empty())
     }
@@ -347,43 +353,30 @@ impl DiskView {
             self.first_choice(ui);
             return;
         }
-        ui.horizontal(|ui| {
-            let idle = !self.busy();
-            if ui
-                .add_enabled(idle, egui::Button::new(tr!("Choisir un autre endroit…")))
-                .clicked()
-                && let Some(root) = ui::pick_folder()
-            {
-                self.start(&ctx, root);
-            }
-            let root = self.scan.as_ref().map(|s| s.root.clone());
-            let partial = root.as_ref().is_some_and(|r| !r.as_os_str().is_empty());
-            if partial
-                && ui
-                    .add_enabled(idle, egui::Button::new(tr!("Tous mes disques")))
-                    .clicked()
-            {
-                self.start_all(&ctx);
-            }
-            if let Some(root) = root
-                && ui
-                    .add_enabled(idle, egui::Button::new(tr!("Refaire l'analyse")))
-                    .clicked()
-            {
-                self.start(&ctx, root);
-            }
-            if let Some(scan) = &self.scan {
-                let summary = format!(
-                    "{} ({}, {})",
-                    places::friendly(&scan.root),
-                    format_size(scan.tree.size),
-                    count_of(scan.tree.files, "fichier")
-                );
-                // Raccourci si besoin : trop long, il pousserait la page hors de la fenêtre.
-                ui.add(egui::Label::new(muted(&summary)).truncate())
-                    .on_hover_text(&summary);
-            }
+        let idle = !self.busy();
+        let current = self.scan.as_ref().map(|s| s.root.clone());
+        let (mut start, mut again) = (None, false);
+        ui.add_enabled_ui(idle, |ui| {
+            ui::row(
+                ui,
+                |ui| {
+                    again = current.is_some() && ui.button(tr!("Refaire l'analyse")).clicked();
+                },
+                |ui| {
+                    let root = current.as_deref().unwrap_or(Path::new(""));
+                    ui.label(muted(tr!("Endroit analysé")));
+                    start = ui::place_choice(ui, "disk-root", root, &self.drives);
+                    if let Some(scan) = &self.scan {
+                        let files = count_of(scan.tree.files, "fichier");
+                        let summary = format!("{}, {files}", format_size(scan.tree.size));
+                        ui.add(egui::Label::new(muted(summary)).truncate());
+                    }
+                },
+            );
         });
+        if let Some(root) = start.or(current.filter(|_| again)) {
+            self.start(&ctx, root);
+        }
         ui.add_space(8.0);
 
         if let Some(task) = &self.scanning {
@@ -553,8 +546,20 @@ impl DiskView {
             .filter(|l| advanced || !l.system)
             .filter(|l| util::is_inside(&l.path, &path) || util::is_inside(&l.target, &path))
             .collect();
-        map_options(ui, options, links.len());
-        let go_to = breadcrumb(ui, scan, &self.location, &path);
+        let mut go_to = None;
+        ui::row(
+            ui,
+            |ui| {
+                let button = MenuButton::new(tr!("Affichage"));
+                let stay = PopupCloseBehavior::CloseOnClickOutside;
+                button
+                    .config(MenuConfig::new().close_behavior(stay))
+                    .ui(ui, |ui| map_options(ui, options));
+                let label = tr!("Liste des liens ({})", links.len());
+                ui.toggle_value(&mut options.list, label);
+            },
+            |ui| go_to = breadcrumb(ui, scan, &self.location, &path),
+        );
 
         let title = match self.location.last() {
             Some(name) => places::folder_name(name),
@@ -724,10 +729,12 @@ impl DiskView {
     }
 }
 
-fn map_options(ui: &mut Ui, options: &mut MapOptions, links: usize) {
-    ui.horizontal_wrapped(|ui| {
-        ui.set_row_height(32.0);
-        ui.label(muted(tr!("Détail")));
+fn map_options(ui: &mut Ui, options: &mut MapOptions) {
+    ui.set_min_width(330.0);
+    ui.spacing_mut().button_padding = vec2(14.0, 7.0);
+    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+    ui::section(ui, tr!("Détail"));
+    ui.horizontal(|ui| {
         for (detail, label) in [
             (Detail::Simple, tr!("Simple")),
             (Detail::Normal, tr!("Normal")),
@@ -735,22 +742,22 @@ fn map_options(ui: &mut Ui, options: &mut MapOptions, links: usize) {
         ] {
             ui.selectable_value(&mut options.detail, detail, label);
         }
-        ui.add_space(10.0);
-        ui.label(muted(tr!("Couleurs")));
+    });
+    ui.add_space(6.0);
+    ui::section(ui, tr!("Couleurs"));
+    ui.horizontal(|ui| {
         ui.selectable_value(&mut options.tint, Tint::Folder, tr!("Par dossier"));
         ui.selectable_value(&mut options.tint, Tint::Weight, tr!("Par poids"))
             .on_hover_text(tr!("Du violet au rouge, selon la place occupée"));
     });
-    ui.horizontal_wrapped(|ui| {
-        ui::checkbox(ui, &mut options.names, tr!("Petits noms"))
-            .on_hover_text(tr!("Écrit aussi le nom des petites bulles"));
-        ui.add_space(10.0);
+    ui.add_space(6.0);
+    ui::checkbox(ui, &mut options.names, tr!("Petits noms"))
+        .on_hover_text(tr!("Écrit aussi le nom des petites bulles"));
+    ui.scope(|ui| {
         ui::checkbox(ui, &mut options.links, tr!("Liens entre dossiers")).on_hover_text(tr!(
             "Trait pointillé : un dossier qui renvoie vers un autre. Point rouge : un lien \
                  cassé."
         ));
-        ui.add_space(10.0);
-        ui::checkbox(ui, &mut options.list, tr!("Liste des liens ({})", links));
     });
 }
 

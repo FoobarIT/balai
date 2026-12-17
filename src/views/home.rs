@@ -172,7 +172,7 @@ fn hero(ui: &mut Ui, busy: bool, started: bool, freed: u64) -> Option<HomeAction
         )
     } else if started {
         (
-            tr!("Voici ce que j'ai trouvé"),
+            tr!("Résultat de l'analyse"),
             tr!("L'analyse n'a rien supprimé. C'est toujours vous qui décidez."),
         )
     } else {

@@ -7,6 +7,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Espace utilisé", "Disk usage"),
     ("Carte", "Map"),
     ("Fichiers en double", "Duplicate files"),
+    ("Déplacer un dossier", "Move a folder"),
     ("Logiciels", "Apps"),
     ("Désinstaller", "Uninstall"),
     ("Démarrage du PC", "Startup apps"),
@@ -184,6 +185,84 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Recherche des logiciels mal désinstallés",
         "Looking for leftover apps",
     ),
+    (
+        "Ce dossier a changé pendant la copie. Rien n'a été déplacé : réessayez.",
+        "This folder changed while it was being copied. Nothing was moved: try again.",
+    ),
+    (
+        "Un logiciel utilise ce dossier. Fermez-le, ainsi que les fenêtres ouvertes sur ce dossier, puis réessayez. Rien n'a été déplacé.",
+        "An app is using this folder. Close it, along with any window open on this folder, then try again. Nothing was moved.",
+    ),
+    (
+        "Un fichier n'a pas pu être copié. Rien n'a été déplacé.",
+        "A file could not be copied. Nothing was moved.",
+    ),
+    (
+        "Windows a refusé de créer le lien. Rien n'a été déplacé.",
+        "Windows refused to create the link. Nothing was moved.",
+    ),
+    (
+        "Ce dossier n'existe plus, ou Windows en refuse l'accès.",
+        "This folder no longer exists, or Windows denies access to it.",
+    ),
+    (
+        "Ce dossier est déjà un lien vers un autre endroit.",
+        "This folder is already a link to another place.",
+    ),
+    (
+        "C'est un fichier : choisissez le dossier qui le contient.",
+        "This is a file: choose the folder that contains it.",
+    ),
+    (
+        "Windows ou un logiciel installé gère ce dossier. Pour un jeu, utilisez plutôt le déplacement prévu dans Steam, Epic Games ou l'appli Xbox.",
+        "Windows or an installed app manages this folder. For a game, use the move feature in Steam, Epic Games or the Xbox app instead.",
+    ),
+    (
+        "Ce dossier est trop important pour être déplacé. Choisissez plutôt un dossier qui s'y trouve.",
+        "This folder is too important to be moved. Choose a folder inside it instead.",
+    ),
+    (
+        "Ce dossier contient les réglages d'un logiciel, qui pourrait ne plus marcher.",
+        "This folder holds the settings of an app, which might stop working.",
+    ),
+    (
+        "OneDrive surveille ce dossier : le déplacer le retirerait du nuage.",
+        "OneDrive watches this folder: moving it would remove it from the cloud.",
+    ),
+    ("Mesure du dossier", "Measuring the folder"),
+    (
+        "Windows refuse de lire une partie de ce dossier : il ne peut pas être déplacé.",
+        "Windows denies access to part of this folder: it cannot be moved.",
+    ),
+    (
+        "Ce dossier contient des liens vers d'autres endroits : ils ne survivraient pas au déplacement.",
+        "This folder contains links to other places: they would not survive the move.",
+    ),
+    (
+        "Ce dossier contient des fichiers qui sont seulement en ligne.",
+        "This folder contains files that are only online.",
+    ),
+    ("Copie des fichiers", "Copying files"),
+    ("Vérification de la copie", "Checking the copy"),
+    ("Libération de la place", "Freeing the space"),
+    (
+        "Un autre déplacement est en cours. Attendez qu'il finisse.",
+        "Another move is in progress. Wait for it to finish.",
+    ),
+    (
+        "Balai a déjà déplacé ce dossier ici. Remettez-le d'abord à sa place.",
+        "Balai already moved this folder here. Put it back in its place first.",
+    ),
+    ("Mise en place du lien", "Creating the link"),
+    (
+        "Windows a interrompu le déplacement. Vos fichiers sont intacts : rouvrez Balai pour les remettre à leur place.",
+        "Windows interrupted the move. Your files are intact: open Balai again to put them back in place.",
+    ),
+    (
+        "Il n'y a pas assez de place sur le disque d'origine.",
+        "There is not enough space on the original drive.",
+    ),
+    ("Mise en place du dossier", "Putting the folder in place"),
     ("Tous mes disques", "All my drives"),
     ("Dossier personnel", "Personal folder"),
     ("Disque ", "Drive "),
@@ -261,6 +340,8 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Téléchargements", "Downloads"),
     ("Rien n'est coché", "Nothing is selected"),
     ("Coché : {}", "Selected: {}"),
+    ("Lâchez-le ici.", "Drop it here."),
+    ("Autre dossier…", "Another folder…"),
     ("{} sur {}", "{} of {}"),
     ("Arrêt en cours…", "Stopping…"),
     ("Annuler", "Cancel"),
@@ -332,14 +413,13 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Vérifier à nouveau", "Check again"),
     ("Choisir un fichier…", "Choose a file…"),
     ("Choisir un dossier…", "Choose a folder…"),
-    ("Lâchez-le ici.", "Drop it here."),
-    (
-        "Glissez ici ce que Windows refuse de supprimer",
-        "Drop here what Windows refuses to delete",
-    ),
     (
         "Choisissez ce que Windows refuse de supprimer",
         "Choose what Windows refuses to delete",
+    ),
+    (
+        "Glissez ici ce que Windows refuse de supprimer",
+        "Drop here what Windows refuses to delete",
     ),
     (
         "Un fichier ou un dossier. Rien n'est supprimé sans votre accord.",
@@ -474,14 +554,15 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Gros fichiers", "Big files"),
     ("Alertes ({})", "Alerts ({})"),
     ("Dossiers", "Folders"),
-    ("Choisir un autre endroit…", "Choose another place…"),
     ("Refaire l'analyse", "Scan again"),
+    ("Endroit analysé", "Scanned place"),
     ("Rien n'est encore analysé", "Nothing has been scanned yet"),
     (
         "Balai mesure vos dossiers pour montrer ce qui prend de la place. Cela dure quelques minutes, et rien n'est supprimé.",
         "Balai measures your folders to show what takes up space. It takes a few minutes, and nothing is deleted.",
     ),
     ("Analyser tous mes disques", "Scan all my drives"),
+    ("Choisir un autre endroit…", "Choose another place…"),
     (
         "C'est la première analyse de cet endroit. Refaites-en une dans quelques jours : vous verrez ici ce qui a grossi entre-temps.",
         "This is the first scan of this place. Scan again in a few days: you will see here what grew in the meantime.",
@@ -511,6 +592,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Vos dossiers en un coup d'œil. Cliquez sur une bulle pour y entrer.",
         "Your folders at a glance. Click a bubble to go inside.",
     ),
+    ("Affichage", "Display"),
+    ("Liste des liens ({})", "List of links ({})"),
     ("Dossier vide ou illisible.", "Empty or unreadable folder."),
     (
         "Fichiers placés directement ici",
@@ -548,7 +631,6 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Trait pointillé : un dossier qui renvoie vers un autre. Point rouge : un lien cassé.",
         "Dashed line: a folder that points to another one. Red dot: a broken link.",
     ),
-    ("Liste des liens ({})", "List of links ({})"),
     (
         "Un lien renvoie vers un autre dossier. Il ne prend pas de place.",
         "A link points to another folder. It takes up no space.",
@@ -711,7 +793,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Jeter les copies en trop ?", "Throw away the extra copies?"),
     ("Rechercher", "Search"),
-    ("Autre dossier…", "Another folder…"),
     ("Chercher dans", "Search in"),
     ("Taille minimale", "Minimum size"),
     (
@@ -786,7 +867,7 @@ pub const TEXTS: &[(&str, &str)] = &[
         "De la place gagnée pour de bon, depuis l'ouverture de Balai.",
         "Space gained for good, since you opened Balai.",
     ),
-    ("Voici ce que j'ai trouvé", "Here is what I found"),
+    ("Résultat de l'analyse", "Scan results"),
     (
         "L'analyse n'a rien supprimé. C'est toujours vous qui décidez.",
         "The scan has not deleted anything. You always decide.",
@@ -887,8 +968,8 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Only its settings are left.",
     ),
     (
-        "J'ai trouvé des éléments qui semblent liés à ce logiciel.",
-        "I found items that seem related to this app.",
+        "Ces éléments semblent liés à ce logiciel.",
+        "These items seem related to this app.",
     ),
     (
         "{}.\n\nLes raccourcis iront à la Corbeille. Le reste est sauvegardé avant d'être retiré : vous pourrez tout remettre.\n\nSi l'un de ces logiciels est sur un disque débranché, annulez et rebranchez-le d'abord.",
@@ -922,6 +1003,85 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Autres", "Others"),
     ("Fichiers", "Files"),
     ("Forcer la suppression", "Force delete"),
+    (
+        "Un déplacement a été interrompu la dernière fois. Ce dossier est de retour à sa place, au complet : {}.",
+        "A move was interrupted last time. This folder is back in its place, complete: {}.",
+    ),
+    (
+        "Une erreur interne a interrompu le déplacement.",
+        "An internal error interrupted the move.",
+    ),
+    ("Annulé : rien n'a bougé.", "Cancelled: nothing has moved."),
+    (
+        "C'est fait ! « {} » est sur le {}, et {} sont libérés. Vous le retrouvez au même endroit qu'avant.",
+        "Done! \"{}\" is on {}, and {} are freed. You will find it in the same place as before.",
+    ),
+    (
+        "« {} » est de retour à sa place.",
+        "\"{}\" is back in its place.",
+    ),
+    ("L'ancien dossier est effacé.", "The old folder is deleted."),
+    (
+        "\n\nWindows n'a pas laissé effacer une partie de l'ancien dossier, devenu inutile : {}",
+        "\n\nWindows did not allow part of the old folder, no longer needed, to be deleted: {}",
+    ),
+    (
+        "Un disque est plein ? Envoyez un gros dossier sur un autre, sans rien casser.",
+        "Is a drive full? Send a big folder to another one, without breaking anything.",
+    ),
+    ("Il faut un second disque", "A second drive is needed"),
+    (
+        "Balai n'a trouvé qu'un seul disque interne sur ce PC. Les clés USB et les disques du réseau ne conviennent pas : une fois débranchés, vos logiciels ne trouveraient plus rien.",
+        "Balai found only one internal drive on this PC. USB sticks and network drives are not suitable: once unplugged, your apps would no longer find anything.",
+    ),
+    (
+        "Glissez ici le dossier à déplacer",
+        "Drop the folder to move here",
+    ),
+    (
+        "Vos logiciels le retrouveront au même endroit. Vous pourrez revenir en arrière.",
+        "Your apps will find it in the same place. You can change your mind later.",
+    ),
+    ("Vos plus gros dossiers", "Your biggest folders"),
+    ("À déplacer : {}", "To move: {}"),
+    ("Déplacer ({})", "Move ({})"),
+    ("Choisir un autre dossier", "Choose another folder"),
+    ("Où l'envoyer ?", "Where should it go?"),
+    (
+        "Aucun autre disque interne ne convient.",
+        "No other internal drive is suitable.",
+    ),
+    (
+        "Il ira dans « {} ». À son ancienne place, un lien mènera vers lui.",
+        "It will go to \"{}\". A link in its old place will lead to it.",
+    ),
+    ("Déjà déplacés", "Already moved"),
+    ("Remettre à sa place", "Put back"),
+    ("Finir d'effacer l'ancien", "Finish deleting the old one"),
+    ("Introuvable", "Not found"),
+    ("Rangé dans « {} »", "Stored in \"{}\""),
+    (
+        "Le déplacement a réussi, mais l'ancien dossier prend encore de la place.",
+        "The move worked, but the old folder still takes up space.",
+    ),
+    (
+        "Il devrait être dans « {} ». Ce disque est-il bien branché ?",
+        "It should be in \"{}\". Is this drive connected?",
+    ),
+    ("Déplacer « {} » ?", "Move \"{}\"?"),
+    (
+        "Fermez d'abord les logiciels qui l'utilisent. L'original n'est effacé qu'une fois la copie vérifiée, et vous pourrez le remettre à sa place.\n\nSi ce PC a plusieurs comptes, les autres pourront peut-être ouvrir ce dossier.",
+        "First close the apps that use it. The original is deleted only once the copy has been checked, and you can put it back later.\n\nIf this PC has several accounts, the others may be able to open this folder.",
+    ),
+    ("Déplacer", "Move"),
+    ("Remettre « {} » à sa place ?", "Put \"{}\" back?"),
+    (
+        "Il reviendra sur le {}, où il reprendra de la place. Fermez d'abord les logiciels qui l'utilisent.",
+        "It will return to {}, where it will take up space again. First close the apps that use it.",
+    ),
+    ("{} libres", "{} free"),
+    ("Pas assez de place", "Not enough space"),
+    ("disque {}", "drive {}"),
     ("Mises à jour", "Updates"),
     ("Vous avez la version {}.", "You have version {}."),
     (
@@ -1020,6 +1180,10 @@ pub const TEXTS: &[(&str, &str)] = &[
         "To change the ones shared by all accounts too",
     ),
     (
+        "À ne pas changer, ou réservé à l'administrateur",
+        "Best left alone, or reserved for the administrator",
+    ),
+    (
         "Protège votre PC : à laisser activé.",
         "Protects your PC: keep it on.",
     ),
@@ -1031,7 +1195,6 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Programme introuvable : désinstallé, ou abîmé. Cette ligne est sans effet.",
         "Program not found: uninstalled, or damaged. This line has no effect.",
     ),
-    ("Introuvable", "Not found"),
     ("S'ouvre tout seul", "Opens on its own"),
     (
         "{} s'ouvrira de nouveau avec Windows.",
@@ -1084,9 +1247,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Rechercher un logiciel", "Search for an app"),
     ("Trier par", "Sort by"),
     ("Nom", "Name"),
+    (" · non affiché : {}", " · not shown: {}"),
     (
-        " · en mode avancé : {} de plus, utiles à votre PC",
-        " · in advanced mode: {} more, useful to your PC",
+        "Ils servent à d'autres logiciels. Le mode avancé, dans les options, les montre.",
+        "Other apps rely on them. Advanced mode, in the settings, shows them.",
     ),
     (
         "À n'utiliser que si son désinstalleur ne marche pas : lui seul connaît tous ses composants.\n\nJe cherche moi-même ses fichiers et ses traces, et je vous les montre avant de retirer quoi que ce soit.",

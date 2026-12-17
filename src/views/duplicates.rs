@@ -1,7 +1,6 @@
 use super::disk::recycle_summary;
 use super::{Headline, Refused};
 use crate::engine::duplicates::{self, Group, Keep, Options, Role};
-use crate::engine::places;
 use crate::engine::task::{Task, take_finished};
 use crate::engine::util::{count_of, format_age, format_size};
 use crate::engine::winapi::{self, RecycleReport};
@@ -243,36 +242,22 @@ impl DuplicatesView {
     }
 
     fn search_options(&mut self, ui: &mut Ui, ctx: &Context) {
-        let (mut browse, mut search) = (false, false);
+        let mut search = false;
         // Les boutons d'abord : un long nom de dossier ne doit pas les chasser.
         ui::row(
             ui,
             |ui| {
                 search = ui.add(ui::primary(tr!("Rechercher"))).clicked();
-                browse = ui.button(tr!("Autre dossier…")).clicked();
             },
             |ui| {
                 ui.label(tr!("Chercher dans"));
-                let current = self.root.as_deref().map(places::friendly);
-                egui::ComboBox::from_id_salt("duplicates-root")
-                    .selected_text(current.unwrap_or_else(|| tr!("Tous mes disques").into()))
-                    .width(260.0)
-                    .truncate()
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.root, None, tr!("Tous mes disques"));
-                        let drives = self.drives.iter().cloned();
-                        let home = std::env::home_dir().into_iter();
-                        let folders = places::personal_folders().iter().map(|(_, p)| p.clone());
-                        for folder in drives.chain(home).chain(folders) {
-                            let label = places::friendly(&folder);
-                            ui.selectable_value(&mut self.root, Some(folder), label);
-                        }
-                    });
+                let current = self.root.clone().unwrap_or_default();
+                if let Some(root) = ui::place_choice(ui, "duplicates-root", &current, &self.drives)
+                {
+                    self.root = (!root.as_os_str().is_empty()).then_some(root);
+                }
             },
         );
-        if browse && let Some(root) = ui::pick_folder() {
-            self.root = Some(root);
-        }
         if search {
             self.search(ctx);
         }

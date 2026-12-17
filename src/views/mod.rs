@@ -12,6 +12,7 @@ pub mod duplicates;
 pub mod home;
 pub mod leftovers;
 pub mod map;
+pub mod moving;
 pub mod options;
 pub mod startup;
 pub mod uninstall;
@@ -52,6 +53,7 @@ pub enum Page {
     Drives,
     Duplicates,
     Blocked,
+    Moving,
     Startup,
     Uninstall,
     Leftovers,

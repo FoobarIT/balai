@@ -67,33 +67,44 @@ impl StartupView {
         if let Some(message) = &self.message {
             ui::notice(ui, color::accent(), message);
         }
-        ui.horizontal(|ui| {
-            let count = count_of(self.active() as u64, "logiciel");
-            ui.label(
-                RichText::new(tr!("{} au démarrage", count))
-                    .size(17.0)
-                    .family(ui::semibold()),
-            );
-            let shared = self.entries.iter().flatten().any(|e| e.all_users);
-            if shared
-                && !self.admin
-                && ui
-                    .button(tr!("Relancer en administrateur"))
-                    .on_hover_text(tr!("Pour régler aussi ceux communs à tous les comptes"))
-                    .clicked()
-                && winapi::restart_as_admin()
-            {
-                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-            }
-        });
+        let count = count_of(self.active() as u64, "logiciel");
+        ui.label(
+            RichText::new(tr!("{} au démarrage", count))
+                .size(17.0)
+                .family(ui::semibold()),
+        );
         ui.add_space(4.0);
 
         let mut message = None;
+        let admin = self.admin;
+        let is_locked = |entry: &Entry| entry.security || (entry.all_users && !admin);
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for entry in self.entries.iter_mut().flatten() {
-                if let Some(text) = entry_card(ui, entry, self.admin) {
-                    message = Some(text);
+                if !is_locked(entry) {
+                    message = entry_card(ui, entry, admin).or(message.take());
                 }
+            }
+            // Ce que l'on ne peut pas changer ici ne doit pas gêner le reste.
+            let mut locked = self.entries.iter_mut().flatten().filter(|e| is_locked(e));
+            let Some(first) = locked.next() else { return };
+            ui.add_space(10.0);
+            ui::row(
+                ui,
+                |ui| {
+                    if !admin
+                        && ui
+                            .button(tr!("Relancer en administrateur"))
+                            .on_hover_text(tr!("Pour régler aussi ceux communs à tous les comptes"))
+                            .clicked()
+                        && winapi::restart_as_admin()
+                    {
+                        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                    }
+                },
+                |ui| ui::section(ui, tr!("À ne pas changer, ou réservé à l'administrateur")),
+            );
+            for entry in std::iter::once(first).chain(locked) {
+                entry_card(ui, entry, admin);
             }
         });
         if message.is_some() {

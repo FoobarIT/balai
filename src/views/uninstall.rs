@@ -342,12 +342,14 @@ impl UninstallView {
         let hidden = all.iter().filter(|e| e.software.component).count();
         let mut info = count_of(shown.len() as u64, "logiciel");
         if !self.advanced && hidden > 0 {
-            info += &tr!(
-                " · en mode avancé : {} de plus, utiles à votre PC",
-                count_of(hidden as u64, "composant")
-            );
+            info += &tr!(" · non affiché : {}", count_of(hidden as u64, "composant"));
         }
-        ui.label(muted(info).small());
+        let label = ui.label(muted(info).small());
+        if !self.advanced && hidden > 0 {
+            label.on_hover_text(tr!(
+                "Ils servent à d'autres logiciels. Le mode avancé, dans les options, les montre."
+            ));
+        }
 
         let mut chosen = None;
         let scroll = ScrollArea::vertical().auto_shrink(false);

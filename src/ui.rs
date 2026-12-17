@@ -3,11 +3,12 @@
 use crate::engine::places;
 use crate::engine::task::{Progress, Task};
 use crate::engine::util::{count_of, env_path, format_size, leave_folder, reveal};
+use crate::engine::winapi;
 use crate::{lang, tr};
 use eframe::egui::{
     self, Align, Align2, Button, Color32, Context, CornerRadius, FontData, FontDefinitions,
-    FontFamily, FontId, Frame, Id, Label, Layout, Response, RichText, Sense, Stroke, TextStyle,
-    Theme, Ui, WidgetText, pos2, vec2,
+    FontFamily, FontId, Frame, Id, Label, Layout, Response, RichText, Sense, Shape, Stroke,
+    TextStyle, Theme, Ui, WidgetText, pos2, vec2,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
@@ -125,6 +126,7 @@ pub mod icon {
     pub const SEARCH: char = '\u{e721}';
     pub const OPTIONS: char = '\u{e713}';
     pub const LOCKED: char = '\u{e72e}';
+    pub const MOVE: char = '\u{e8de}';
     pub const DONE: char = '\u{e73e}';
 }
 
@@ -352,6 +354,21 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: impl Into<WidgetText>) -
     response
 }
 
+/// Rond d'un choix unique, bien visible. Le clic est celui de la carte qui l'entoure.
+pub fn radio(ui: &mut Ui, selected: bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+    let edge = if selected {
+        color::accent()
+    } else {
+        color::muted()
+    };
+    let painter = ui.painter();
+    painter.circle_stroke(rect.center(), 8.5, Stroke::new(1.5, edge));
+    if selected {
+        painter.circle_filled(rect.center(), 4.5, edge);
+    }
+}
+
 /// Barre fixe en bas d'une page : ce qui est coché à gauche, les boutons à droite. À
 /// dessiner avant la liste, qui prend la place restante.
 pub fn action_bar(ui: &mut Ui, summary: &str, buttons: impl FnOnce(&mut Ui)) {
@@ -417,6 +434,98 @@ fn card_filled<R>(ui: &mut Ui, fill: Color32, content: impl FnOnce(&mut Ui) -> R
             content(ui)
         })
         .inner
+}
+
+/// Élément que l'utilisateur vient de lâcher sur la fenêtre, et s'il en tient un au-dessus.
+pub fn dropped(ui: &Ui) -> (Option<PathBuf>, bool) {
+    ui.input(|input| {
+        let mut files = input.raw.dropped_files.iter();
+        (
+            files.next().map(|f| f.path().to_path_buf()),
+            !input.raw.hovered_files.is_empty(),
+        )
+    })
+}
+
+/// Grande zone où lâcher un fichier ou un dossier, ou le choisir avec un bouton.
+pub fn drop_zone(
+    ui: &mut Ui,
+    height: f32,
+    hovering: bool,
+    image: char,
+    title: &str,
+    text: &str,
+    buttons: impl FnOnce(&mut Ui),
+) {
+    let size = vec2(ui.available_width(), height);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (fill, tint) = if hovering {
+        (color::card_hover(), color::accent())
+    } else {
+        (color::card(), color::muted())
+    };
+    ui.painter().rect_filled(rect, 12, fill);
+    // Windows interdit de glisser un fichier vers un logiciel administrateur.
+    if !winapi::is_admin() {
+        let edge = rect.shrink(1.0);
+        let corners = [
+            edge.left_top(),
+            edge.right_top(),
+            edge.right_bottom(),
+            edge.left_bottom(),
+            edge.left_top(),
+        ];
+        let dashes = Shape::dashed_line(&corners, Stroke::new(1.5, tint), 8.0, 6.0);
+        ui.painter().extend(dashes);
+    }
+    place(
+        ui,
+        rect.shrink(24.0),
+        Layout::top_down(Align::Center),
+        |ui| {
+            ui.add_space(16.0);
+            ui.label(icon(image, 40.0).color(color::accent()));
+            ui.add_space(8.0);
+            let title = if hovering {
+                tr!("Lâchez-le ici.")
+            } else {
+                title
+            };
+            ui.label(RichText::new(title).size(20.0).family(semibold()));
+            ui.label(muted(text));
+            ui.add_space(14.0);
+            buttons(ui);
+        },
+    );
+}
+
+/// Liste des endroits où chercher. Renvoie le nouveau choix ; un chemin vide désigne tous
+/// les disques.
+pub fn place_choice(ui: &mut Ui, id: &str, current: &Path, drives: &[PathBuf]) -> Option<PathBuf> {
+    let mut chosen = None;
+    let mut browse = false;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(places::friendly(current))
+        .width(260.0)
+        .height(420.0)
+        .truncate()
+        .show_ui(ui, |ui| {
+            let home = std::env::home_dir().into_iter();
+            let folders = places::personal_folders().iter().map(|(_, p)| p.clone());
+            let all = std::iter::once(PathBuf::new());
+            for folder in all.chain(drives.iter().cloned()).chain(home).chain(folders) {
+                let label = places::friendly(&folder);
+                if ui.selectable_label(folder == current, label).clicked() {
+                    chosen = Some(folder);
+                }
+            }
+            ui.separator();
+            browse = ui.selectable_label(false, tr!("Autre dossier…")).clicked();
+        });
+    if browse {
+        chosen = pick_folder();
+    }
+    chosen
 }
 
 /// Bandeau d'information ou d'avertissement.

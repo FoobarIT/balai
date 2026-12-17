@@ -1,6 +1,6 @@
 //! Fenêtre principale : navigation et aiguillage vers les pages.
 
-use crate::engine::winapi;
+use crate::engine::{moving, winapi};
 use crate::tr;
 use crate::ui::{self, color, icon, semibold};
 use crate::views::Page;
@@ -12,6 +12,7 @@ use crate::views::duplicates::DuplicatesView;
 use crate::views::home::{Card, HomeAction, HomeView};
 use crate::views::leftovers::LeftoversView;
 use crate::views::map::MapOptions;
+use crate::views::moving::MovingView;
 use crate::views::options::{History, Options, Updates};
 use crate::views::startup::StartupView;
 use crate::views::uninstall::UninstallView;
@@ -36,6 +37,7 @@ pub struct App {
     drives: DrivesView,
     duplicates: DuplicatesView,
     blocked: BlockedView,
+    moving: MovingView,
     startup: StartupView,
     uninstall: UninstallView,
     leftovers: LeftoversView,
@@ -56,6 +58,7 @@ impl App {
             drives: DrivesView::default(),
             duplicates: DuplicatesView::default(),
             blocked: BlockedView::default(),
+            moving: MovingView::default(),
             startup: StartupView::default(),
             uninstall: UninstallView::default(),
             leftovers: LeftoversView::default(),
@@ -85,6 +88,13 @@ impl App {
         self.drives.check(ctx);
     }
 
+    /// Répare un déplacement que Windows ou une panne a coupé, et le dit.
+    pub fn repair_moves(&mut self, ctx: &Context) {
+        if self.moving.repair() {
+            self.open(ctx, Page::Moving);
+        }
+    }
+
     /// Aide à supprimer ces éléments, sur la page dédiée.
     pub fn unblock(&mut self, ctx: &Context, targets: Vec<PathBuf>) {
         self.blocked.open(ctx, targets);
@@ -96,6 +106,13 @@ impl App {
         match page {
             Page::Home => self.home.refresh(),
             Page::Startup => self.startup.refresh(),
+            Page::Moving => {
+                let journal = self.moving.journal.as_ref();
+                let scan = self.disk.scan();
+                self.moving.suggestions =
+                    scan.map_or(Vec::new(), |scan| moving::suggestions(scan, journal));
+                self.moving.refresh();
+            }
             // Mesurer est rapide et sans danger : autant éviter un clic.
             Page::Clean if !self.clean.is_measured() => self.clean.measure(ctx),
             Page::Drives if !self.drives.is_checked() => self.drives.check(ctx),
@@ -126,6 +143,7 @@ impl App {
                         (Page::Disk, icon::DISK, tr!("Espace utilisé")),
                         (Page::Map, icon::MAP, tr!("Carte")),
                         (Page::Duplicates, icon::COPIES, tr!("Fichiers en double")),
+                        (Page::Moving, icon::MOVE, tr!("Déplacer un dossier")),
                     ],
                 ),
                 (
@@ -276,6 +294,7 @@ impl App {
         self.drives.poll();
         self.duplicates.poll();
         self.blocked.poll(&ctx);
+        self.moving.poll();
         self.leftovers.poll(&ctx);
         self.uninstall.poll(&ctx);
         self.updates.poll();
@@ -320,6 +339,7 @@ impl App {
                 Page::Drives => self.drives.ui(ui),
                 Page::Duplicates => self.duplicates.ui(ui),
                 Page::Blocked => self.blocked.ui(ui),
+                Page::Moving => self.moving.ui(ui),
                 Page::Startup => self.startup.ui(ui),
                 Page::Uninstall => {
                     self.uninstall_tabs(ui);
@@ -600,6 +620,68 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_is_moved_then_brought_back() {
+        use crate::engine::moving::Journal;
+        let dir = TempDir::new();
+        let file = dir.file("C/Banque de sons/a.wav", &vec![1; 3 << 20]);
+        dir.file("D/autre.txt", b"x");
+        let source = file.parent().unwrap().to_path_buf();
+        let is_link = || {
+            let meta = std::fs::symlink_metadata(&source).unwrap();
+            meta.is_symlink()
+        };
+        let mut harness = open_app();
+        let ctx = harness.ctx.clone();
+        let app = harness.state_mut();
+        app.moving.journal = Some(Journal::in_folder(dir.0.join("carnet")));
+        app.moving
+            .set_drives(vec![dir.0.join("C"), dir.0.join("D")]);
+        click(&mut harness, "Déplacer un dossier");
+        assert!(is_shown(&harness, "Glissez ici le dossier à déplacer"));
+        let home = std::path::PathBuf::from(r"C:\Exemple");
+        harness.state_mut().moving.suggestions = vec![
+            (home.join("Films de vacances"), 96 << 30),
+            (home.join("Banque de sons"), 41 << 30),
+        ];
+        harness.run_steps(2);
+        capture(&mut harness, "deplacer-vide");
+
+        harness.state_mut().moving.choose(&ctx, source.clone());
+        wait_for(&mut harness, "Où l'envoyer ?");
+        capture(&mut harness, "deplacer-choix");
+        click(&mut harness, "Déplacer (3,0 Mo)");
+        capture(&mut harness, "deplacer-confirmation");
+        assert!(!is_link(), "rien ne bouge avant la confirmation");
+        click(&mut harness, "Déplacer");
+        wait_for(&mut harness, "C'est fait !");
+        assert!(is_link() && file.is_file());
+        assert!(is_shown(&harness, "Déjà déplacés"));
+        capture(&mut harness, "deplacer-fini");
+
+        harness.get_by_label("Remettre à sa place").scroll_to_me();
+        harness.run_steps(8);
+        click(&mut harness, "Remettre à sa place");
+        let buttons = harness.query_all_by_label("Remettre à sa place");
+        buttons.last().unwrap().click();
+        harness.run_steps(3);
+        wait_for(&mut harness, "est de retour à sa place");
+        assert!(!is_link() && file.is_file());
+    }
+
+    /// Un dossier important : la page explique, et ne propose rien.
+    #[test]
+    fn a_folder_that_must_stay_is_explained() {
+        let mut harness = open_app();
+        let ctx = harness.ctx.clone();
+        click(&mut harness, "Déplacer un dossier");
+        let home = std::env::home_dir().unwrap();
+        harness.state_mut().moving.choose(&ctx, home);
+        wait_for(&mut harness, "trop important pour être déplacé");
+        assert!(!is_shown(&harness, "Où l'envoyer ?"));
+        capture(&mut harness, "deplacer-refus");
+    }
+
+    #[test]
     fn files_shared_by_several_packs_are_set_aside() {
         let dir = TempDir::new();
         let file = |name: &str, byte| dir.file(name, &vec![byte; 2 << 20]);
@@ -729,6 +811,7 @@ mod tests {
             "Nettoyer",
             "Espace utilisé",
             "Fichiers en double",
+            "Déplacer un dossier",
             "Forcer une suppression",
             "Démarrage du PC",
             "Options",
@@ -1173,7 +1256,9 @@ mod tests {
         click(&mut harness, "Drive D:");
         harness.run_steps(6);
         click(&mut harness, "All my drives");
+        click(&mut harness, "Display");
         click(&mut harness, "By size");
+        click(&mut harness, "Display");
         harness.run_steps(6);
         capture(&mut harness, "readme-map-light");
     }
@@ -1271,12 +1356,16 @@ mod tests {
         capture(&mut harness, "carte-survol");
         // La liste des liens mène au dossier visé.
         click(&mut harness, "Liste des liens (2)");
+        harness.run_steps(2);
         assert!(is_shown(&harness, "Actif") && is_shown(&harness, "Cassé"));
         harness.get_by_label("Actif").hover();
         harness.run_steps(6);
         capture(&mut harness, "carte-liens");
+        click(&mut harness, "Affichage");
+        capture(&mut harness, "carte-affichage");
         click(&mut harness, "Complet");
         click(&mut harness, "Par poids");
+        click(&mut harness, "Affichage");
         harness.run_steps(6);
         capture(&mut harness, "carte-complete");
         harness
@@ -1298,7 +1387,7 @@ mod tests {
         click(&mut harness, "Analyser mon PC");
         harness.run_steps(3);
         capture(&mut harness, "accueil-analyse");
-        wait_for(&mut harness, "Voici ce que j'ai trouvé");
+        wait_for(&mut harness, "Résultat de l'analyse");
         capture(&mut harness, "accueil-resultats");
         click(&mut harness, "Voir");
         capture(&mut harness, "espace");

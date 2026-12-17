@@ -456,7 +456,7 @@ fn description(leftover: &Leftover) -> String {
     } else if leftover.related.is_empty() {
         tr!("Il ne reste que ses réglages.").to_owned()
     } else {
-        tr!("J'ai trouvé des éléments qui semblent liés à ce logiciel.").to_owned()
+        tr!("Ces éléments semblent liés à ce logiciel.").to_owned()
     }
 }
 

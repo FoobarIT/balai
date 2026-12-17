@@ -282,10 +282,14 @@ impl CleanView {
             });
         }
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for index in 0..self.categories.len() {
-                if self.visible(index) {
-                    self.category(ui, index, idle);
-                }
+            let shown = (0..self.categories.len()).filter(|&i| self.visible(i));
+            let mut shown: Vec<usize> = shown.collect();
+            if idle && self.is_measured() {
+                // Ce qui n'a rien à enlever passe à la fin, sans changer l'ordre du reste.
+                shown.sort_by_key(|&i| self.tally(i).is_some_and(|t| t.files == 0));
+            }
+            for index in shown {
+                self.category(ui, index, idle);
             }
         });
 
