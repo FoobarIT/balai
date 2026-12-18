@@ -16,9 +16,10 @@ if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 New-Item -ItemType Directory $dist | Out-Null
 
 # Rust writes source paths into the program: keep the name of this account out of them.
-# This variable replaces the flags of .cargo\config.toml, hence crt-static again.
+# This variable replaces the flags of .cargo\config.toml, so they are repeated here.
 $env:CARGO_ENCODED_RUSTFLAGS = @(
     '-C', 'target-feature=+crt-static',
+    '-C', 'link-arg=/DEPENDENTLOADFLAG:0x800',
     "--remap-path-prefix=$env:USERPROFILE=home",
     "--remap-path-prefix=$cargoHome=cargo",
     "--remap-path-prefix=$root=balai"

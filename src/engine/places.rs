@@ -4,7 +4,7 @@ use super::alerts::Settings;
 use super::scan::Scan;
 use super::util::{env_path, is_inside, is_protected};
 use super::winapi;
-use crate::lang;
+use crate::lang::{self, Lang};
 use crate::{msg, tr};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -36,6 +36,15 @@ pub fn personal_folders() -> &'static [(&'static str, PathBuf)] {
     FOLDERS.get_or_init(winapi::personal_folders)
 }
 
+/// Entre deux dossiers ; la flèche suit le sens de lecture.
+pub fn separator() -> &'static str {
+    if lang::current() == Lang::Arabic {
+        " ‹ "
+    } else {
+        " › "
+    }
+}
+
 /// Chemin lisible : « Téléchargements › Vacances » plutôt que « C:\Users\… ».
 pub fn friendly(path: &Path) -> String {
     if path.as_os_str().is_empty() {
@@ -59,7 +68,7 @@ pub fn friendly(path: &Path) -> String {
         text += if text.is_empty() {
             tr!("Disque ")
         } else {
-            " › "
+            separator()
         };
         text += &part.as_os_str().to_string_lossy();
     }

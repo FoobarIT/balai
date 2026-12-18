@@ -244,7 +244,7 @@ impl UninstallView {
             }
             Some(Job::List(_)) if self.entries.is_none() => {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui::spinner(ui);
                     ui.label(tr!("Lecture de vos logiciels…"));
                 });
                 return;
@@ -308,7 +308,8 @@ impl UninstallView {
     }
 
     fn list(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        // Sur deux lignes si la fenêtre est étroite.
+        ui.horizontal_wrapped(|ui| {
             let search = icon(icon::SEARCH, 16.0).color(color::muted());
             ui.add_sized(vec2(20.0, 34.0), egui::Label::new(search));
             let field = TextEdit::singleline(&mut self.search)
@@ -367,7 +368,12 @@ impl UninstallView {
         });
         if let Some(software) = chosen {
             if software.needs_admin() && !self.admin {
-                if winapi::restart_to_uninstall(&software.id()) {
+                if ui::is_working(ui.ctx()) {
+                    self.message = Some(
+                        tr!("Un travail est en cours sur une autre page. Attendez qu'il finisse.")
+                            .into(),
+                    );
+                } else if winapi::restart_to_uninstall(&software.id()) {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
             } else {
@@ -495,7 +501,7 @@ fn open_programs(left: &leftovers::Leftover) -> Vec<String> {
 }
 
 fn restart(ctx: &Context) {
-    if winapi::restart_as_admin() {
+    if !ui::is_working(ctx) && winapi::restart_as_admin() {
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 }
@@ -505,7 +511,7 @@ fn waiting_card(ui: &mut Ui, software: &Software, task: &Task<Outcome>) {
     if let Removal::Package { .. } = software.removal {
         ui::card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui::spinner(ui);
                 let text = tr!("Désinstallation de {}…", name);
                 ui.label(RichText::new(text).size(17.0).family(semibold()));
             });
@@ -519,7 +525,7 @@ fn waiting_card(ui: &mut Ui, software: &Software, task: &Task<Outcome>) {
     }
     ui::card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.spinner();
+            ui::spinner(ui);
             let text = tr!("Désinstallation de {}…", name);
             ui.label(RichText::new(text).size(17.0).family(semibold()));
         });

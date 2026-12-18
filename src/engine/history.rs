@@ -9,6 +9,8 @@ use super::winapi;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
+use std::fs::File;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -120,7 +122,11 @@ impl History {
             // Un fichier coupé en plein milieu ne doit jamais passer pour un repère.
             let file = self.file(&root, now);
             let draft = file.with_extension("tmp");
-            std::fs::write(&draft, text)?;
+            let mut output = File::create(&draft)?;
+            output.write_all(text.as_bytes())?;
+            // Écrit pour de bon avant de prendre son nom, au cas où le courant serait coupé.
+            output.sync_all()?;
+            drop(output);
             std::fs::rename(&draft, &file)?;
             for old in outdated(self.times(&root), now) {
                 let _ = std::fs::remove_file(self.file(&root, old));
@@ -182,8 +188,14 @@ impl History {
         let Ok(files) = std::fs::read_dir(&self.folder) else {
             return;
         };
-        for file in files.flatten() {
-            let _ = std::fs::remove_file(file.path());
+        // Dossier remplacé par un lien : ces fichiers ne sont pas les nôtres.
+        if std::fs::symlink_metadata(&self.folder).is_ok_and(|m| m.is_symlink()) {
+            return;
+        }
+        for path in files.flatten().map(|file| file.path()) {
+            if path.extension().is_some_and(|e| e == "txt" || e == "tmp") {
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
 }

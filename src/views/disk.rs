@@ -155,6 +155,16 @@ impl DiskView {
         self.start(ctx, if known { root } else { PathBuf::new() });
     }
 
+    /// Vrai si l'un de ces disques est lent dès qu'on lit plusieurs fichiers à la fois.
+    pub fn has_slow_drive(&self) -> bool {
+        let mut drives = self.drives.iter();
+        drives.any(|drive| {
+            let letter = drive.to_string_lossy();
+            let disk = winapi::disk_of(letter.trim_end_matches('\\'));
+            disk.is_some_and(|(_, fast)| !fast)
+        })
+    }
+
     /// Vrai si passer en administrateur accélérerait l'analyse de cet endroit.
     pub fn can_go_faster(&self, root: &Path) -> bool {
         let everything = root.as_os_str().is_empty();
@@ -408,9 +418,11 @@ impl DiskView {
                 },
                 |ui| {
                     let root = current.as_deref().unwrap_or(Path::new(""));
-                    ui.label(muted(tr!("Endroit analysé")));
                     start = ui::place_choice(ui, "disk-root", root, &self.drives);
-                    if let Some(scan) = &self.scan {
+                    // Trop peu de place : mieux vaut rien que quelques lettres.
+                    if let Some(scan) = &self.scan
+                        && ui.available_width() > 90.0
+                    {
                         let files = count_of(scan.tree.files, "fichier");
                         let summary = format!("{}, {files}", format_size(scan.tree.size));
                         ui.add(egui::Label::new(muted(summary)).truncate());
@@ -623,6 +635,9 @@ impl DiskView {
             |ui| go_to = breadcrumb(ui, scan, &self.location, &path),
         );
 
+        if go_to.is_none() && !self.location.is_empty() && ui::wants_back(ui) {
+            go_to = Some(self.location.len() - 1);
+        }
         let title = match self.location.last() {
             Some(name) => places::folder_name(name),
             None => match scan.root.file_name() {
@@ -768,7 +783,7 @@ impl DiskView {
                     let mut selected = self.selected.contains(&file.path);
                     let choice = (!busy && !is_protected(&file.path)).then_some(&mut selected);
                     let age = format_age(file.modified);
-                    if ui::file_row(ui, choice, &file.path, age, file.size) {
+                    if ui::file_row(ui, choice, &file.path, muted(age), file.size) {
                         if selected {
                             self.selected.insert(file.path.clone());
                         } else {

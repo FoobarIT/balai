@@ -183,6 +183,7 @@ pub fn plan(source: &Path, drives: &[PathBuf], progress: &Progress) -> Option<Pl
 pub fn suggestions(scan: &Scan, journal: Option<&Journal>) -> Vec<(PathBuf, u64)> {
     const SHOWN: usize = 6;
     let mut found = Vec::new();
+    let records = journal.map(Journal::records).unwrap_or_default();
     let mut waiting = vec![(scan.root.clone(), &scan.tree)];
     while let Some((folder, node)) = waiting.pop() {
         for child in node.children.iter().filter(|c| c.size >= WORTH_MOVING) {
@@ -190,8 +191,7 @@ pub fn suggestions(scan: &Scan, journal: Option<&Journal>) -> Vec<(PathBuf, u64)
             if util::is_protected(&path) {
                 continue;
             }
-            let known = journal.and_then(|journal| journal.refusal(&path));
-            if refusal(&path).or(known).is_none() {
+            if refusal(&path).is_none() && !is_known(&records, &path) {
                 found.push((path, child.size));
             } else {
                 waiting.push((path, child));
@@ -212,7 +212,11 @@ pub fn target_on(root: &Path, source: &Path) -> PathBuf {
             1 => folder.join(&*name),
             _ => folder.join(format!("{name} ({n})")),
         })
-        .find(|path| !exists(path) && !exists(&with_suffix(path, OLD)))
+        .find(|path| {
+            ["", OLD, DRAFT]
+                .iter()
+                .all(|end| !exists(&with_suffix(path, end)))
+        })
         .unwrap_or_else(|| folder.clone())
 }
 
@@ -374,6 +378,35 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
+fn is_known(records: &[(PathBuf, PathBuf)], folder: &Path) -> bool {
+    let mut targets = records.iter().map(|(_, target)| target);
+    targets.any(|target| is_inside(folder, target) || is_inside(target, folder))
+}
+
+/// Attend que le nouveau nom soit écrit sur le disque : la suite peut effacer l'autre copie.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    winapi::rename_and_flush(from, to)
+}
+
+/// Le carnet est un simple fichier, que n'importe quel programme du compte peut modifier : la
+/// réparation ne touche donc jamais à un dossier important.
+fn is_allowed(path: &Path) -> bool {
+    util::deletion_refusal(path).is_none()
+}
+
+/// Chaque fichier de `copy` est aussi dans `folder`, avec la même taille et la même date.
+fn is_repeated_in(copy: &Path, folder: &Path) -> bool {
+    let progress = Progress::default();
+    copy.is_dir()
+        && list(copy, &progress).is_ok_and(|items| {
+            let mut files = items.iter().filter(|item| item.size.is_some());
+            files.all(|item| {
+                let meta = std::fs::symlink_metadata(folder.join(&item.path));
+                meta.is_ok_and(|m| Some(m.len()) == item.size && m.modified().ok() == item.modified)
+            })
+        })
+}
+
 fn link(source: &Path, target: &Path) -> std::io::Result<()> {
     std::fs::create_dir(source)?;
     winapi::make_junction(source, target).inspect_err(|_| {
@@ -426,7 +459,7 @@ impl Journal {
         let _ = std::fs::remove_file(self.page(source));
     }
 
-    /// Un seul Balai à la fois déplace ou répare. Le verrou tombe avec le fichier.
+    /// Un seul Balai à la fois déplace ou répare. Le verrou dure tant que ce fichier reste ouvert.
     fn lock(&self) -> Option<File> {
         std::fs::create_dir_all(&self.folder).ok()?;
         let mut options = File::options();
@@ -457,11 +490,7 @@ impl Journal {
 
     /// Un dossier déjà rangé par Balai ne se déplace pas une seconde fois : son lien casserait.
     pub fn refusal(&self, source: &Path) -> Option<&'static str> {
-        let records = self.records();
-        let known = records
-            .iter()
-            .any(|(_, target)| is_inside(source, target) || is_inside(target, source));
-        known.then_some(msg!(
+        is_known(&self.records(), source).then_some(msg!(
             "Balai a déjà déplacé ce dossier ici. Remettez-le d'abord à sa place."
         ))
     }
@@ -499,23 +528,54 @@ impl Journal {
         if !self.folder.is_dir() {
             return Vec::new();
         }
-        let Some(_lock) = self.lock() else {
+        let Some(lock) = self.lock() else {
             return Vec::new();
         };
         let records = self.records().into_iter();
-        records
-            .filter(|(source, target)| self.repair_one(source, target))
+        let mut useless = Vec::new();
+        let repaired = records
+            .filter(|(source, target)| is_allowed(source) && is_allowed(target))
+            .filter(|(source, target)| self.repair_one(source, target, &mut useless))
             .map(|(source, _)| source)
-            .collect()
+            .collect();
+        // Effacer des milliers de fichiers prend du temps : la fenêtre s'ouvre sans attendre.
+        let journal = self.clone();
+        let clean = move || {
+            for (source, copies) in useless {
+                for copy in copies {
+                    let _ = std::fs::remove_dir_all(copy);
+                }
+                journal.forget(&source);
+            }
+            drop(lock);
+        };
+        if cfg!(test) {
+            clean();
+        } else {
+            std::thread::spawn(clean);
+        }
+        repaired
     }
 
-    /// Renvoie `true` si ce dossier vient d'être remis en place.
-    fn repair_one(&self, source: &Path, target: &Path) -> bool {
+    /// Renvoie `true` si ce dossier vient d'être remis en place. Ajoute à `useless` les
+    /// copies qui ne servent plus.
+    fn repair_one(
+        &self,
+        source: &Path,
+        target: &Path,
+        useless: &mut Vec<(PathBuf, Vec<PathBuf>)>,
+    ) -> bool {
         let (old, old_target) = (with_suffix(source, OLD), with_suffix(target, OLD));
+        let draft = with_suffix(target, DRAFT);
         let has_link = is_link(source);
+        if has_link && !exists(target) && exists(&draft) {
+            // Le lien n'est posé qu'après vérification de la copie : seul son nom n'a pas eu
+            // le temps d'être écrit sur le disque.
+            return rename(&draft, target).is_ok();
+        }
         if (has_link || !exists(source)) && !exists(target) && exists(&old_target) {
-            // Retour interrompu : la copie d'arrivée fait encore foi.
-            return std::fs::rename(&old_target, target).is_ok()
+            // Retour interrompu : la bonne copie est encore celle du disque d'arrivée.
+            return rename(&old_target, target).is_ok()
                 && (has_link || link(source, target).is_ok());
         }
         if has_link {
@@ -524,15 +584,23 @@ impl Journal {
         if exists(&old) {
             // Aller interrompu avant le lien. `remove_dir` n'enlève qu'un dossier vide.
             let _ = std::fs::remove_dir(source);
-            if exists(source) || std::fs::rename(&old, source).is_err() {
+            if exists(source) || rename(&old, source).is_err() {
                 return false;
             }
-            self.forget(source);
+            useless.push((source.into(), vec![draft, target.into()]));
             return true;
         }
-        if exists(source) {
-            // Rien n'avait encore bougé, ou le retour était terminé.
-            self.forget(source);
+        let plugged = target.ancestors().last().is_some_and(exists);
+        if exists(source) && plugged {
+            // Coupure pendant la copie, ou à la fin d'un retour. Une copie complète n'est
+            // effacée que si chacun de ses fichiers est aussi à sa place.
+            let copies = [target.to_path_buf(), old_target];
+            let mut copies: Vec<PathBuf> = copies
+                .into_iter()
+                .filter(|copy| is_repeated_in(copy, source))
+                .collect();
+            copies.push(draft);
+            useless.push((source.into(), copies));
         }
         false
     }
@@ -556,20 +624,26 @@ impl Journal {
         if exists(target) || exists(&old) {
             return Err(Stop::Failed(COPY_FAILED));
         }
-        let items = copy(source, &draft, progress)?;
+        // Avant la copie : après une coupure, `repair` saura quoi effacer.
+        if self.write(source, target).is_none() {
+            self.forget(source);
+            return Err(Stop::Failed(COPY_FAILED));
+        }
+        let items = copy(source, &draft, progress).inspect_err(|_| self.forget(source))?;
         progress.begin_stage(msg!("Mise en place du lien"), 0);
-        let undo_copy = |reason| {
-            let _ = std::fs::remove_dir_all(&draft);
-            let _ = std::fs::remove_dir_all(target);
+        // `copy` : où se trouve la copie à ce moment-là.
+        let undo_copy = |copy: &Path, reason| {
+            let _ = std::fs::remove_dir_all(copy);
             self.forget(source);
             Stop::Failed(reason)
         };
-        if self.write(source, target).is_none() || std::fs::rename(&draft, target).is_err() {
-            return Err(undo_copy(COPY_FAILED));
+        // Échoue si quelqu'un a créé ce dossier pendant la copie : on n'y touche pas.
+        if exists(target) || rename(&draft, target).is_err() {
+            return Err(undo_copy(&draft, COPY_FAILED));
         }
         // Windows refuse de renommer un dossier dont un fichier est ouvert.
-        if std::fs::rename(source, &old).is_err() {
-            return Err(undo_copy(IN_USE));
+        if rename(source, &old).is_err() {
+            return Err(undo_copy(target, IN_USE));
         }
         let problem = if !is_unchanged(&old, &items) {
             Some(CHANGED)
@@ -580,13 +654,17 @@ impl Journal {
         };
         if let Some(reason) = problem {
             // Si l'original ne revient pas à sa place, la copie reste, et `repair` s'en charge.
-            return Err(match std::fs::rename(&old, source) {
-                Ok(()) => undo_copy(reason),
+            return Err(match rename(&old, source) {
+                Ok(()) => undo_copy(target, reason),
                 Err(_) => Stop::Failed(msg!(
                     "Windows a interrompu le déplacement. Vos fichiers sont intacts : rouvrez \
                      Balai pour les remettre à leur place."
                 )),
             });
+        }
+        // Disque débranché à l'instant ? Alors l'original est la seule copie accessible.
+        if !target.is_dir() {
+            return Ok(Some(old));
         }
         Ok(erase(old, progress))
     }
@@ -620,21 +698,21 @@ impl Journal {
             let _ = std::fs::remove_dir_all(&draft);
             Stop::Failed(reason)
         };
-        if std::fs::rename(target, &old).is_err() {
+        if rename(target, &old).is_err() {
             return Err(undo(IN_USE));
         }
         let problem = if !is_unchanged(&old, &items) {
             Some(CHANGED)
         } else if std::fs::remove_dir(source).is_err() {
             Some(IN_USE)
-        } else if std::fs::rename(&draft, source).is_err() {
+        } else if rename(&draft, source).is_err() {
             let _ = link(source, target);
             Some(COPY_FAILED)
         } else {
             None
         };
         if let Some(reason) = problem {
-            let _ = std::fs::rename(&old, target);
+            let _ = rename(&old, target);
             return Err(undo(reason));
         }
         self.forget(source);
@@ -814,6 +892,75 @@ mod tests {
             assert_complete(&d.source);
             assert_eq!(d.journal.list()[0].state, State::Working);
         }
+    }
+
+    #[test]
+    fn an_interrupted_copy_is_removed() {
+        let d = desk();
+        drop(d.journal.lock().unwrap());
+        let draft = with_suffix(&d.target, DRAFT);
+        d.dir.file("D/Balai/Sons.balai-en-cours/b.wav", b"cou");
+        d.journal.write(&d.source, &d.target).unwrap();
+        assert!(d.journal.repair().is_empty(), "le dossier n'a pas bougé");
+        assert_complete(&d.source);
+        assert!(!exists(&draft) && d.journal.records().is_empty());
+
+        // Une copie entière et inutile est effacée, sauf si elle contient un fichier absent ailleurs.
+        for extra in [false, true] {
+            copy(&d.source, &d.target, &Progress::default())
+                .ok()
+                .unwrap();
+            if extra {
+                d.dir.file("D/Balai/Sons/nouveau.txt", b"x");
+            }
+            d.journal.write(&d.source, &d.target).unwrap();
+            d.journal.repair();
+            assert_complete(&d.source);
+            assert_eq!(exists(&d.target), extra);
+        }
+    }
+
+    /// Le lien est en place, mais le disque d'arrivée n'a pas retenu le dernier renommage.
+    #[test]
+    fn a_verified_copy_gets_its_name_back() {
+        let d = desk();
+        assert_eq!(
+            d.journal.send(&d.source, &d.target, &Progress::default()),
+            DONE
+        );
+        std::fs::rename(&d.target, with_suffix(&d.target, DRAFT)).unwrap();
+        assert_ne!(
+            target_on(&d.dir.0.join("D"), &d.source),
+            d.target,
+            "nom réservé"
+        );
+        assert_eq!(d.journal.repair(), std::slice::from_ref(&d.source));
+        assert_complete(&d.source);
+    }
+
+    #[test]
+    fn a_folder_already_there_is_left_alone() {
+        let d = desk();
+        let file = d.dir.file("D/Balai/Sons/à moi.txt", b"x");
+        let outcome = d.journal.send(&d.source, &d.target, &Progress::default());
+        assert!(matches!(outcome, Outcome::Failed(_)));
+        assert!(file.is_file());
+        assert_complete(&d.source);
+    }
+
+    #[test]
+    fn repair_never_touches_important_places() {
+        let d = desk();
+        drop(d.journal.lock().unwrap());
+        let source = env_path("ProgramFiles")
+            .unwrap()
+            .join("Common Files")
+            .join("balai-absent");
+        assert!(!is_allowed(&source));
+        d.journal.write(&source, &d.target).unwrap();
+        std::fs::create_dir_all(with_suffix(&d.target, OLD)).unwrap();
+        assert!(d.journal.repair().is_empty());
+        assert!(!exists(&d.target));
     }
 
     #[test]

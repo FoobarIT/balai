@@ -10,16 +10,9 @@ use crate::ui::{self, color, muted, semibold};
 use eframe::egui::{Button, Context, OpenUrl, RichText, ScrollArea, ThemePreference, Ui};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Language {
-    /// Celle de Windows.
-    Automatic,
-    French,
-    English,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Options {
-    pub language: Language,
+    /// `None` pour celle de Windows.
+    pub language: Option<Lang>,
     pub theme: ThemePreference,
     /// Agrandissement de toute l'interface, en pour cent.
     pub zoom: u32,
@@ -96,7 +89,7 @@ impl Updates {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 if self.task.is_some() {
-                    ui.spinner();
+                    ui::spinner(ui);
                     ui.label(tr!("Vérification…"));
                 } else if matches!(self.outcome, Some(Outcome::Newer(_))) {
                     let button = ui::primary(tr!("Ouvrir la page de téléchargement"));
@@ -116,11 +109,6 @@ const THEME_KEY: &str = "theme";
 const ZOOM_KEY: &str = "taille-du-texte";
 const ADVANCED_KEY: &str = "mode-avance";
 
-const LANGUAGES: [(Language, &str); 3] = [
-    (Language::Automatic, "auto"),
-    (Language::French, "fr"),
-    (Language::English, "en"),
-];
 const THEMES: [(ThemePreference, &str); 3] = [
     (ThemePreference::Dark, "sombre"),
     (ThemePreference::Light, "clair"),
@@ -131,7 +119,7 @@ const ZOOMS: [u32; 4] = [90, 100, 115, 130];
 impl Default for Options {
     fn default() -> Self {
         Self {
-            language: Language::Automatic,
+            language: None,
             theme: ThemePreference::Dark,
             zoom: 100,
             advanced: false,
@@ -147,10 +135,7 @@ impl Options {
         let (language, theme) = (text(LANGUAGE_KEY), text(THEME_KEY));
         let zoom = text(ZOOM_KEY).parse().ok();
         Self {
-            language: LANGUAGES
-                .iter()
-                .find(|(_, code)| *code == language)
-                .map_or(default.language, |(value, _)| *value),
+            language: Lang::ALL.into_iter().find(|l| l.code() == language),
             theme: THEMES
                 .iter()
                 .find(|(_, code)| *code == theme)
@@ -161,11 +146,8 @@ impl Options {
     }
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
-        for (value, code) in LANGUAGES {
-            if value == self.language {
-                storage.set_string(LANGUAGE_KEY, code.into());
-            }
-        }
+        let language = self.language.map_or("auto", Lang::code);
+        storage.set_string(LANGUAGE_KEY, language.into());
         for (value, code) in THEMES {
             if value == self.theme {
                 storage.set_string(THEME_KEY, code.into());
@@ -178,13 +160,16 @@ impl Options {
 
     /// Met en place la langue, les couleurs et la taille.
     pub fn apply(&self, ctx: &Context) {
-        lang::set(match self.language {
-            Language::French => Lang::French,
-            Language::English => Lang::English,
+        let language = self.language.unwrap_or_else(|| {
             // Les tests cherchent des textes français, quel que soit le PC.
-            Language::Automatic if cfg!(test) || winapi::windows_speaks_french() => Lang::French,
-            Language::Automatic => Lang::English,
+            if cfg!(test) {
+                Lang::French
+            } else {
+                Lang::from_windows(winapi::windows_language())
+            }
         });
+        lang::set(language);
+        ui::use_fonts_of(ctx, language);
         ctx.set_theme(self.theme);
         ctx.set_zoom_factor(self.zoom as f32 / 100.0);
     }
@@ -201,12 +186,8 @@ impl Options {
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             updates.ui(ui);
 
-            let labels = [
-                (Language::Automatic, tr!("Comme Windows")),
-                // Chaque langue se présente dans sa propre langue.
-                (Language::French, "Français"),
-                (Language::English, "English"),
-            ];
+            let mut labels = vec![(None, tr!("Comme Windows"))];
+            labels.extend(Lang::ALL.map(|lang| (Some(lang), lang.name())));
             choice(ui, tr!("Langue"), "", &mut self.language, &labels);
 
             let labels = [

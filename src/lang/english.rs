@@ -308,10 +308,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Désinstallation par Windows", "Windows is uninstalling it"),
     ("Préparation", "Getting ready"),
     ("moins de 24 h", "less than 24 h"),
-    ("1 jour", "1 day"),
-    ("{} jours", "{} days"),
-    ("{} mois", "{} months"),
-    ("{} ans", "{} years"),
     ("il y a {} min", "{} min ago"),
     ("il y a {} h", "{} h ago"),
     ("il y a {}", "{} ago"),
@@ -555,7 +551,6 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Alertes ({})", "Alerts ({})"),
     ("Dossiers", "Folders"),
     ("Refaire l'analyse", "Scan again"),
-    ("Endroit analysé", "Scanned place"),
     ("Rien n'est encore analysé", "Nothing has been scanned yet"),
     (
         "Balai mesure vos dossiers pour montrer ce qui prend de la place. Rien n'est supprimé.",
@@ -779,7 +774,7 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Zones abîmées", "Damaged areas"),
     ("Micrologiciel", "Firmware"),
     ("{} h", "{} h"),
-    ("{} h, soit {} jours", "{} h, or {} days"),
+    ("{} h, soit {}", "{} h, or {}"),
     ("{} de fichiers en double", "{} of duplicate files"),
     ("Aucun doublon inutile", "No needless duplicates"),
     (
@@ -863,7 +858,17 @@ pub const TEXTS: &[(&str, &str)] = &[
         "probably a backup copy",
     ),
     ("{} à récupérer", "{} to free up"),
+    ("Gardé", "Kept"),
+    ("le mieux rangé", "the best placed one"),
     ("le plus ancien", "the oldest"),
+    ("Tout", "All"),
+    ("Audio", "Audio"),
+    ("Archives et installateurs", "Archives and installers"),
+    ("à vérifier vous-même", "check it yourself"),
+    (
+        "{} à vérifier vous-même : rien ne dit qu'une copie est de trop. Balai ne coche jamais ces cas.",
+        "{} to check yourself: nothing shows that a copy is unneeded. Balai never ticks these.",
+    ),
     ("le plus récent", "the newest"),
     ("le chemin le plus court", "the shortest path"),
     ("Résultats", "Results"),
@@ -950,6 +955,16 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Looks for its services, its tasks and its files stored elsewhere",
     ),
     ("À vérifier", "To check"),
+    (
+        "Un travail est en cours sur une autre page. Attendez qu'il finisse.",
+        "Another page is still working. Wait for it to finish.",
+    ),
+    ("Fermer Balai à la fin ?", "Close Balai when done?"),
+    (
+        "Balai travaille encore sur vos fichiers. Le couper maintenant laisserait ce travail à moitié fait. Il peut se fermer tout seul dès qu'il a fini.",
+        "Balai is still working on your files. Stopping it now would leave the work half done. It can close by itself as soon as it has finished.",
+    ),
+    ("Fermer à la fin", "Close when done"),
     ("Tout cocher", "Tick all"),
     (
         "Ces éléments portent le nom du logiciel ou la signature de son éditeur. Cochez ceux dont vous n'avez plus besoin.",
@@ -1334,4 +1349,20 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Désinstalleur perdu", "Uninstaller missing"),
     ("Composant", "Component"),
+];
+
+pub const NOUNS: &[(&str, &[&str])] = &[
+    ("fichier", &["{} file", "{} files"]),
+    ("dossier", &["{} folder", "{} folders"]),
+    ("lien", &["{} link", "{} links"]),
+    ("autre", &["{} other", "{} others"]),
+    ("copie", &["{} copy", "{} copies"]),
+    ("logiciel", &["{} app", "{} apps"]),
+    ("composant", &["{} component", "{} components"]),
+    ("ligne", &["{} entry", "{} entries"]),
+    ("raccourci", &["{} shortcut", "{} shortcuts"]),
+    ("programme", &["{} program", "{} programs"]),
+    ("jour", &["{} day", "{} days"]),
+    ("mois", &["{} month", "{} months"]),
+    ("an", &["{} year", "{} years"]),
 ];

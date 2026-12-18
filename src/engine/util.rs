@@ -3,12 +3,13 @@ use crate::{msg, tr};
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::SystemTime;
 
 /// Taille lisible, en unités binaires comme l'Explorateur Windows.
 pub fn format_size(bytes: u64) -> String {
-    let french = lang::current() == Lang::French;
-    let units = if french {
+    let lang = lang::current();
+    let units = if lang == Lang::French {
         ["o", "Ko", "Mo", "Go", "To"]
     } else {
         ["B", "KB", "MB", "GB", "TB"]
@@ -21,15 +22,12 @@ pub fn format_size(bytes: u64) -> String {
     }
     let decimals = if unit == 0 || value >= 100.0 { 0 } else { 1 };
     let text = format!("{value:.decimals$} {}", units[unit]);
-    if french { text.replace('.', ",") } else { text }
+    text.replace('.', &lang.separators().1.to_string())
 }
 
-/// 1234567 -> « 1 234 567 », ou « 1,234,567 » en anglais.
+/// 1234567 -> « 1 234 567 » en français, « 1,234,567 » en anglais.
 pub fn format_count(n: u64) -> String {
-    let separator = match lang::current() {
-        Lang::French => '\u{a0}',
-        Lang::English => ',',
-    };
+    let (separator, _) = lang::current().separators();
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -41,15 +39,9 @@ pub fn format_count(n: u64) -> String {
     out
 }
 
-/// « 1 fichier », « 1 234 fichiers » : pluriel régulier, en « s ».
+/// « 1 fichier », « 1 234 fichiers ».
 pub fn count_of(n: u64, noun: &str) -> String {
-    let count = format_count(n);
-    if lang::current() == Lang::English {
-        let (one, many) = lang::english_noun(noun);
-        return format!("{count} {}", if n == 1 { one } else { many });
-    }
-    let plural = if n > 1 { "s" } else { "" };
-    format!("{count} {noun}{plural}")
+    lang::counted(n, &format_count(n), noun)
 }
 
 pub fn format_age(time: SystemTime) -> String {
@@ -58,10 +50,9 @@ pub fn format_age(time: SystemTime) -> String {
         .map_or(0, |d| d.as_secs() / 86_400);
     match days {
         0 => tr!("moins de 24 h").into(),
-        1 => tr!("1 jour").into(),
-        2..=59 => tr!("{} jours", days),
-        60..=729 => tr!("{} mois", days / 30),
-        _ => tr!("{} ans", days / 365),
+        1..=59 => count_of(days, "jour"),
+        60..=729 => count_of(days / 30, "mois"),
+        _ => count_of(days / 365, "an"),
     }
 }
 
@@ -78,7 +69,14 @@ pub fn format_ago(time: u64) -> String {
     }
 }
 
+/// Dossier donné par une variable. Pour ceux de Windows, c'est Windows qui répond : un
+/// programme peut fausser les variables d'un compte.
 pub fn env_path(var: &str) -> Option<PathBuf> {
+    static WINDOWS: OnceLock<Vec<(&str, PathBuf)>> = OnceLock::new();
+    let known = WINDOWS.get_or_init(super::winapi::system_folders);
+    if let Some((_, path)) = known.iter().find(|(name, _)| *name == var) {
+        return Some(path.clone());
+    }
     std::env::var_os(var)
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -93,8 +91,9 @@ pub fn is_inside(path: &Path, base: &Path) -> bool {
         .all(|b| parts.next() == Some(b))
 }
 
-/// Place Balai dans le dossier de Windows. Un clic droit ou une fenêtre de choix le
-/// laisse dans un dossier de l'utilisateur, qu'il empêcherait alors de supprimer.
+/// Prend le dossier de Windows comme dossier de travail. Après un clic droit ou le choix
+/// d'un fichier, Balai travaille dans un dossier de l'utilisateur, et Windows refuserait alors
+/// de supprimer ce dossier.
 pub fn leave_folder() {
     if let Some(windows) = env_path("SystemRoot") {
         let _ = std::env::set_current_dir(windows);
@@ -170,14 +169,15 @@ pub fn deletion_refusal(path: &Path) -> Option<&'static str> {
     None
 }
 
-/// Écriture complète d'un chemin : « PROGRA~1 » ou un lien ne trompent personne.
-/// L'élément lui-même n'est pas suivi si c'est un lien.
-fn real_path(path: &Path) -> PathBuf {
+/// Vrai chemin d'un élément, sans nom court (« PROGRA~1 ») et sans passer par un lien.
+/// Si l'élément est lui-même un lien, c'est le chemin du lien qui est donné.
+pub fn real_path(path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     // Un lien est supprimé sans toucher à ce qu'il vise : son propre nom compte.
-    let is_link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
+    // Pour un élément absent, seul le chemin de son dossier peut être vérifié.
+    let itself = std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_symlink());
     let real = match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) if is_link => {
+        (Some(parent), Some(name)) if !itself => {
             parent.canonicalize().map(|parent| parent.join(name))
         }
         _ => path.canonicalize(),
@@ -310,9 +310,23 @@ pub fn attributes_cloud_only(attributes: u32) -> bool {
     attributes & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
 }
 
+/// Vrai si cet élément a disparu d'un disque toujours branché.
+pub fn is_gone(path: &Path) -> bool {
+    let missing = std::fs::symlink_metadata(path)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+    missing && path.ancestors().last().is_some_and(Path::exists)
+}
+
+/// L'Explorateur, désigné par son chemin complet : sinon, Windows lancerait d'abord un faux
+/// « explorer.exe » placé à côté de Balai.
+fn explorer() -> std::process::Command {
+    let folder = env_path("SystemRoot").unwrap_or_default();
+    std::process::Command::new(folder.join("explorer.exe"))
+}
+
 /// Ouvre un dossier dans l'Explorateur.
 pub fn open_folder(path: &Path) {
-    let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+    let _ = explorer().arg(path).spawn();
 }
 
 /// Navigateurs en cours d'exécution, dont les fichiers sont verrouillés.
@@ -336,7 +350,7 @@ pub fn open_browsers() -> Vec<&'static str> {
 /// Ouvre l'Explorateur avec l'élément sélectionné.
 pub fn reveal(path: &Path) {
     // `"` est interdit dans un chemin Windows : pas d'échappement nécessaire.
-    let _ = std::process::Command::new("explorer.exe")
+    let _ = explorer()
         .raw_arg(format!("/select,\"{}\"", path.display()))
         .spawn();
 }

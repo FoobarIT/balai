@@ -6,7 +6,7 @@
 //! Un SSD lit plusieurs fichiers à la fois ; un disque à plateaux, un seul, sinon son
 //! bras passe son temps à se déplacer. Les disques avancent tous en même temps.
 
-use super::collections::{self, Content};
+use super::collections::{self, Content, Kind};
 use super::task::Progress;
 use super::{places, uninstall, util, winapi};
 use crate::msg;
@@ -49,11 +49,15 @@ pub struct Options {
     pub skip_technical: bool,
 }
 
+#[derive(Clone)]
 pub struct DupFile {
     pub path: PathBuf,
     pub modified: SystemTime,
     pub selected: bool,
     pub role: Role,
+    /// Plus ce nombre est grand, moins le fichier a l'air d'être l'original : nom de copie,
+    /// Téléchargements, Bureau.
+    untidy: u8,
 }
 
 /// À quoi sert sans doute une copie. Seules les simples copies sont à récupérer.
@@ -64,16 +68,22 @@ pub enum Role {
     Backup,
     /// Fait partie d'un ensemble qui en a besoin, comme un pack de sons ou un projet.
     Needed,
+    /// Rien ne dit qu'elle est de trop : à l'utilisateur de voir.
+    Unsure,
 }
 
+#[derive(Clone)]
 pub struct Group {
     /// Taille d'une copie.
     pub size: u64,
+    pub kind: Kind,
     pub files: Vec<DupFile>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Keep {
+    /// L'original plutôt que « Copie de… », le fichier rangé plutôt que le téléchargement.
+    Best,
     Oldest,
     Newest,
     ShortestPath,
@@ -111,11 +121,18 @@ pub fn find(roots: &[PathBuf], options: Options, progress: &Progress) -> Option<
         folders: Mutex::default(),
         progress,
     };
-    let files: Vec<Candidate> = roots
+    let mut files: Vec<Candidate> = roots
         .par_iter()
         .flat_map_iter(|root| search.collect(root, disk_of(root)))
         .collect();
 
+    // Presque tous les fichiers ont une taille unique : les oublier tôt épargne la mémoire.
+    let mut sizes: HashMap<u64, u32> = HashMap::new();
+    for file in &files {
+        *sizes.entry(file.size).or_default() += 1;
+    }
+    files.retain(|file| sizes[&file.size] > 1);
+    drop(sizes);
     let candidates = regroup(files.into_iter().map(|f| (f.size, f)));
     progress.begin_stage(msg!("Première comparaison"), 0);
     let candidates = regroup_by_hash(candidates, Part::Head, progress);
@@ -140,13 +157,17 @@ pub fn find(roots: &[PathBuf], options: Options, progress: &Progress) -> Option<
         .into_iter()
         .map(|files| Group {
             size: files[0].size,
+            kind: Kind::of(&files[0].path),
             files: to_files(files),
         })
         .collect();
     let folders = search.folders.into_inner().unwrap();
     let personal = |path: &Path| search.personal.contains(&lower(path));
-    collections::mark_needed(&mut groups, &folders, personal);
-    groups.sort_by_key(|g| std::cmp::Reverse(g.wasted()));
+    collections::mark_needed(&mut groups, &folders, personal, progress);
+    if progress.cancelled() {
+        return None;
+    }
+    groups.sort_by_key(|g| std::cmp::Reverse((g.wasted(), g.size)));
     Some(groups)
 }
 
@@ -200,6 +221,9 @@ impl Search<'_> {
         let mut files = Vec::new();
         let mut subdirs = Vec::new();
         let mut content = Content::default();
+        // Le dossier est déjà vérifié : seuls des fichiers comme « pagefile.sys », à la racine
+        // d'un disque, peuvent encore être protégés.
+        let at_root = dir.parent().is_none();
         for entry in entries {
             let Ok(meta) = entry.metadata() else { continue };
             if meta.is_symlink() {
@@ -217,7 +241,7 @@ impl Search<'_> {
             content.parts += u64::from(collections::is_for_software(&path));
             if meta.len() >= self.options.min_size.max(1)
                 && !util::is_cloud_only(&meta)
-                && !util::is_protected(&path)
+                && !(at_root && util::is_protected(&path))
                 && !(skip && util::is_program_part(&path))
             {
                 files.push(Candidate {
@@ -345,6 +369,7 @@ fn to_files(files: Vec<Candidate>) -> Vec<DupFile> {
     let mut files: Vec<DupFile> = files
         .into_iter()
         .map(|f| DupFile {
+            untidy: untidy(&f.path),
             path: f.path,
             modified: f.modified,
             selected: false,
@@ -355,6 +380,13 @@ fn to_files(files: Vec<Candidate>) -> Vec<DupFile> {
     let home = std::env::home_dir();
     mark_backups(&mut files, home.as_deref().and_then(drive));
     files
+}
+
+fn untidy(path: &Path) -> u8 {
+    let passing = places::personal_folders().iter().any(|(label, folder)| {
+        ["Téléchargements", "Bureau"].contains(label) && util::is_inside(path, folder)
+    });
+    2 * u8::from(collections::looks_copied(path)) + u8::from(passing)
 }
 
 fn drive(path: &Path) -> Option<String> {
@@ -409,6 +441,10 @@ impl Group {
         let files = &self.files;
         let indices = (0..files.len()).filter(|&i| files[i].role == Role::Copy);
         let kept = match keep {
+            Keep::Best => indices.min_by_key(|&i| {
+                let file = &files[i];
+                (file.untidy, file.modified, file.path.as_os_str().len())
+            }),
             Keep::Oldest => indices.min_by_key(|&i| files[i].modified),
             Keep::Newest => indices.max_by_key(|&i| files[i].modified),
             Keep::ShortestPath => indices.min_by_key(|&i| files[i].path.as_os_str().len()),
@@ -421,6 +457,9 @@ impl Group {
     /// Copies cochées qu'il est sûr de supprimer maintenant : il doit rester une
     /// copie non cochée, et aucune ne doit avoir changé depuis la recherche.
     pub fn safe_to_delete(&self) -> Vec<PathBuf> {
+        if self.selected() == 0 {
+            return Vec::new();
+        }
         let unchanged = |f: &DupFile| {
             std::fs::metadata(&f.path)
                 .is_ok_and(|m| m.len() == self.size && m.modified().is_ok_and(|t| t == f.modified))
@@ -460,8 +499,8 @@ mod tests {
         let big = vec![7u8; 100_000];
         let mut same_head = big.clone();
         *same_head.last_mut().unwrap() = 8;
-        dir.file("a.bin", &big);
-        dir.file("sub/b.bin", &big);
+        dir.file("a.mp4", &big);
+        dir.file("sub/b.mp4", &big);
         dir.file("piege.bin", &same_head); // même taille, même début
         dir.file("c.txt", b"petit");
         dir.file("d.txt", b"petit");
@@ -474,8 +513,9 @@ mod tests {
 
         let groups = search(&dir);
         assert_eq!(groups.len(), 2);
-        assert_eq!(names(&groups[0]), ["a.bin", "b.bin"]);
+        assert_eq!(names(&groups[0]), ["a.mp4", "b.mp4"]);
         assert_eq!(groups[0].wasted(), 100_000);
+        assert_eq!(groups[0].kind, Kind::Video);
         assert_eq!(names(&groups[1]), ["c.txt", "d.txt"]);
     }
 
@@ -552,7 +592,11 @@ mod tests {
                 .into_iter()
                 .map(|files| {
                     let files = to_files(files);
-                    names(&Group { size: 5, files })
+                    names(&Group {
+                        size: 5,
+                        kind: Kind::Other,
+                        files,
+                    })
                 })
                 .collect();
             found.sort();
@@ -563,8 +607,8 @@ mod tests {
     #[test]
     fn never_deletes_the_last_copy_or_a_changed_file() {
         let dir = TempDir::new();
-        let a = dir.file("a.bin", b"contenu");
-        let b = dir.file("bb.bin", b"contenu");
+        let a = dir.file("a.jpg", b"contenu");
+        let b = dir.file("bb.jpg", b"contenu");
         let mut group = search(&dir).remove(0);
 
         group.select_all_but(Keep::ShortestPath);
@@ -580,7 +624,7 @@ mod tests {
         assert!(group.safe_to_delete().is_empty());
 
         // La copie à supprimer a été modifiée : refus.
-        dir.file("a.bin", b"contenu");
+        dir.file("a.jpg", b"contenu");
         let mut group = search(&dir).remove(0);
         group.select_all_but(Keep::ShortestPath);
         std::fs::write(&b, b"modification").unwrap();
@@ -595,10 +639,15 @@ mod tests {
                 modified: SystemTime::UNIX_EPOCH,
                 selected: false,
                 role: Role::Copy,
+                untidy: 0,
             };
             let mut files: Vec<DupFile> = paths.iter().map(file).collect();
             mark_backups(&mut files, Some("c:".into()));
-            let mut group = Group { size: 10, files };
+            let mut group = Group {
+                size: 10,
+                kind: Kind::Image,
+                files,
+            };
             group.select_all_but(Keep::Oldest);
             let ticked: Vec<bool> = group.files.iter().map(|f| f.selected).collect();
             (ticked, group.wasted())

@@ -92,6 +92,7 @@ impl StartupView {
                 ui,
                 |ui| {
                     if !admin
+                        && !ui::is_working(ui.ctx())
                         && ui
                             .button(tr!("Relancer en administrateur"))
                             .on_hover_text(tr!("Pour régler aussi ceux communs à tous les comptes"))

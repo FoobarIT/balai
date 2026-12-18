@@ -333,11 +333,18 @@ impl Category {
                     prefixes: folders.prefixes,
                     older_than: now.checked_sub(folders.min_age).unwrap_or(now),
                     delete,
+                    guard: None,
                     progress,
                     tally: Tally::default(),
                 };
+                let admin = winapi::is_admin();
                 let dirs = folders.dirs.iter();
                 for dir in dirs.filter(|d| is_deep_enough(d) && is_inside(d, drive)) {
+                    // Administrateur, Balai peut tout effacer : un lien posé par un autre
+                    // programme ne doit pas l'emmener ailleurs.
+                    if admin && !sweep.stay_in(dir) {
+                        continue;
+                    }
                     sweep.visit(dir);
                 }
                 sweep.tally
@@ -358,11 +365,39 @@ struct Sweep<'a> {
     prefixes: &'a [&'a str],
     older_than: SystemTime,
     delete: bool,
+    /// Emplacement réel du dossier visé, dont aucune suppression ne doit sortir.
+    guard: Option<PathBuf>,
     progress: &'a Progress,
     tally: Tally,
 }
 
 impl Sweep<'_> {
+    /// Renvoie `false` si ce dossier est absent, ou si on l'atteint par un lien.
+    fn stay_in(&mut self, dir: &Path) -> bool {
+        self.guard = winapi::folder_path(dir);
+        let is_link = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+        self.guard.is_some() && !dir.ancestors().any(is_link)
+    }
+
+    fn remove_file(&self, path: &Path) -> bool {
+        match &self.guard {
+            Some(base) => winapi::delete_inside(path, base),
+            None => std::fs::remove_file(path).is_ok(),
+        }
+    }
+
+    /// Échoue, comme voulu, si le dossier n'est pas vide.
+    fn remove_folder(&self, path: &Path) {
+        match &self.guard {
+            Some(base) => {
+                winapi::delete_inside(path, base);
+            }
+            None => {
+                let _ = std::fs::remove_dir(path);
+            }
+        }
+    }
+
     fn visit(&mut self, dir: &Path) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -386,8 +421,7 @@ impl Sweep<'_> {
             if meta.is_dir() {
                 self.visit(&path);
                 if self.delete && self.prefixes.is_empty() && old_enough {
-                    // Échoue, comme voulu, si le dossier n'est pas vide.
-                    let _ = std::fs::remove_dir(&path);
+                    self.remove_folder(&path);
                 }
                 continue;
             }
@@ -397,7 +431,7 @@ impl Sweep<'_> {
             if !wanted || !old_enough {
                 continue;
             }
-            if self.delete && std::fs::remove_file(&path).is_err() {
+            if self.delete && !self.remove_file(&path) {
                 self.tally.skipped += 1;
                 continue;
             }
@@ -500,5 +534,37 @@ mod tests {
         assert_eq!(temp.clean(&other, &Progress::default()), Tally::default());
         assert!(old.exists(), "un autre disque était demandé");
         assert_eq!(temp.clean(&disk, &Progress::default()).files, 1);
+    }
+
+    /// Ce que fait un Balai administrateur, sans en avoir besoin pour le test.
+    #[test]
+    fn links_never_lead_an_administrator_elsewhere() {
+        let dir = TempDir::new();
+        let precious = dir.file("Ailleurs/précieux.txt", b"x");
+        let inside = dir.file("Reste/Sous-dossier/a.tmp", b"x");
+        let base = dir.0.join("Reste");
+        let trap = dir.0.join("Piège");
+        junction(&trap, precious.parent().unwrap());
+        let progress = Progress::default();
+        let mut sweep = Sweep {
+            prefixes: &[],
+            older_than: SystemTime::now() + Duration::from_secs(60),
+            delete: true,
+            guard: None,
+            progress: &progress,
+            tally: Tally::default(),
+        };
+        assert!(!sweep.stay_in(&trap), "dossier remplacé par un lien");
+        assert!(!sweep.stay_in(&dir.0.join("absent")));
+
+        assert!(sweep.stay_in(&base));
+        // Un lien apparu après la vérification : le chemin mène dehors.
+        junction(&base.join("lien"), precious.parent().unwrap());
+        assert!(!sweep.remove_file(&base.join(r"lien\précieux.txt")));
+        assert!(precious.is_file());
+        sweep.visit(&base);
+        assert!(precious.is_file() && !inside.exists());
+        assert_eq!(sweep.tally.files, 1);
+        assert!(!base.join("Sous-dossier").exists() && base.is_dir());
     }
 }

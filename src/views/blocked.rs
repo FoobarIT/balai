@@ -16,7 +16,7 @@ const FILES_SHOWN: usize = 3;
 #[derive(Default)]
 pub struct BlockedView {
     target: Option<PathBuf>,
-    /// À traiter ensuite.
+    /// Éléments à traiter ensuite.
     waiting: Vec<PathBuf>,
     job: Option<Task<Option<Outcome>>>,
     found: Option<Found>,
@@ -220,7 +220,8 @@ impl BlockedView {
             if (hidden || found.denied > 0) && !winapi::is_admin() {
                 ui.add_space(6.0);
                 let restart = egui::Button::new(tr!("Relancer en administrateur"));
-                if ui.add_enabled(idle, restart).clicked() && winapi::restart_to_unblock(target) {
+                let ready = idle && !ui::is_working(ui.ctx());
+                if ui.add_enabled(ready, restart).clicked() && winapi::restart_to_unblock(target) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }

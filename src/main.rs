@@ -7,12 +7,14 @@ compile_error!("Balai fonctionne uniquement sous Windows.");
 mod app;
 mod engine;
 mod lang;
+mod rtl;
 mod ui;
 mod views;
 
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    engine::winapi::use_system_libraries();
     // Le parcours des dossiers est récursif : large pile pour les arborescences profondes.
     rayon::ThreadPoolBuilder::new()
         .stack_size(16 << 20)

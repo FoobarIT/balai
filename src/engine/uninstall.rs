@@ -3,11 +3,11 @@
 //!
 //! Le désinstalleur de l'éditeur reste indispensable : lui seul sait retirer ses
 //! services, ses pilotes et ses composants partagés. Effacer les fichiers à sa
-//! place laisserait Windows dans un état bancal.
+//! place laisserait des réglages de Windows pointer dans le vide.
 
 use super::leftovers::{self, Kind, Leftover, Proof, Sources, Trace};
 use super::task::Progress;
-use super::util::{env_path, is_inside, is_protected};
+use super::util::{self, env_path, is_inside, is_protected};
 use super::{deep, places, startup, store, winapi};
 use crate::msg;
 use std::collections::HashSet;
@@ -136,9 +136,9 @@ fn read(entry: &Key, id: &str, key: String, all_users: bool) -> Option<Software>
 
     let folder = text("InstallLocation");
     let folder = PathBuf::from(startup::expand_variables(folder.trim_matches('"')));
-    let location = folder.is_absolute().then_some(folder);
+    let location = folder.is_absolute().then(|| util::real_path(&folder));
 
-    let removal = if flag("WindowsInstaller") && id.starts_with('{') {
+    let removal = if flag("WindowsInstaller") && is_product_code(id) {
         // Logiciel au format MSI : Windows Installer est son désinstalleur.
         // L'utilisateur a déjà confirmé ici, d'où /passive.
         let options = format!("/x {id} /passive /norestart");
@@ -174,6 +174,17 @@ fn read(entry: &Key, id: &str, key: String, all_users: bool) -> Option<Software>
         name,
         key,
         all_users,
+    })
+}
+
+/// « {8 chiffres-4-4-4-12} ». Ce texte finit dans une commande : rien d'autre n'est accepté.
+fn is_product_code(id: &str) -> bool {
+    let inside = id.strip_prefix('{').and_then(|id| id.strip_suffix('}'));
+    inside.is_some_and(|id| {
+        let parts: Vec<&str> = id.split('-').collect();
+        let hexadecimal = |c: char| c.is_ascii_hexdigit();
+        parts.iter().map(|part| part.len()).eq([8, 4, 4, 4, 12])
+            && parts.iter().all(|part| part.chars().all(hexadecimal))
     })
 }
 
@@ -492,7 +503,7 @@ fn own_folder(software: &Software, containers: &[PathBuf]) -> Option<PathBuf> {
     let personal = places::personal_folders();
     candidates.into_iter().flatten().find_map(|path| {
         // Retire le « \ » final.
-        let path: PathBuf = path.components().collect();
+        let path: PathBuf = util::real_path(&path).components().collect();
         let root = path.ancestors().last()?;
         let real_folder = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
         let own = path.is_absolute()
@@ -797,5 +808,18 @@ mod tests {
         assert_eq!(picture.rgba.len(), picture.side * picture.side * 4);
         assert!(picture.rgba.iter().any(|&b| b != 0));
         assert!(winapi::icon(Path::new(r"C:\absent.exe"), 0).is_none());
+    }
+
+    #[test]
+    fn only_real_product_codes_reach_the_command() {
+        assert!(is_product_code("{90160000-008C-0000-1000-0000000FF1CE}"));
+        for id in [
+            "{90160000-008C-0000-1000-0000000FF1CE} TRANSFORMS=x.mst",
+            "{90160000-008C-0000-1000-0000000FF1CG}",
+            "{}",
+            "Logiciel",
+        ] {
+            assert!(!is_product_code(id), "{id}");
+        }
     }
 }

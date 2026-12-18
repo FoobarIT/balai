@@ -4,7 +4,8 @@ use crate::engine::places;
 use crate::engine::task::{Progress, Task};
 use crate::engine::util::{count_of, env_path, format_size, leave_folder, reveal};
 use crate::engine::winapi;
-use crate::{lang, tr};
+use crate::lang::{self, Lang};
+use crate::tr;
 use eframe::egui::{
     self, Align, Align2, Button, Color32, Context, CornerRadius, FontData, FontDefinitions,
     FontFamily, FontId, Frame, Id, Label, Layout, Response, RichText, Sense, Shape, Stroke,
@@ -96,7 +97,7 @@ pub mod color {
 
     /// Du violet au rouge, selon la part occupée (de 0 à 1).
     pub fn weight(share: f32) -> Color32 {
-        // Par le rose : un mélange direct de bleu et de jaune serait gris.
+        // En passant par le rose : un mélange direct donnerait une couleur terne.
         let pink = branch(1);
         if share < 0.15 {
             mix(accent(), pink, share.max(0.0) / 0.15)
@@ -143,9 +144,30 @@ pub fn icon(icon: char, size: f32) -> RichText {
     RichText::new(icon).size(size).family(icons())
 }
 
+/// Polices de Windows, normale et grasse, pour une écriture que les autres n'ont pas.
+fn fonts_of(lang: Lang) -> Option<[&'static str; 2]> {
+    match lang {
+        Lang::Chinese => Some(["msyh.ttc", "msyhbd.ttc"]),
+        Lang::Japanese => Some(["YuGothR.ttc", "YuGothB.ttc"]),
+        Lang::Korean => Some(["malgun.ttf", "malgunbd.ttf"]),
+        _ => None,
+    }
+}
+
+/// Ces polices pèsent plusieurs mégaoctets : seule celle de la langue choisie est lue.
+pub fn use_fonts_of(ctx: &Context, lang: Lang) {
+    let wanted = fonts_of(lang);
+    let id = Id::unique("polices-de-la-langue");
+    let before = ctx.data_mut(|data| data.get_temp::<Option<[&'static str; 2]>>(id));
+    if before.flatten() != wanted {
+        ctx.data_mut(|data| data.insert_temp(id, wanted));
+        ctx.set_fonts(fonts(wanted));
+    }
+}
+
 /// Inter, police libre fournie avec le logiciel. Les caractères qu'elle n'a pas, et
 /// les icônes, viennent des polices de Windows.
-fn fonts() -> FontDefinitions {
+fn fonts(extra: Option<[&'static str; 2]>) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let fallback = fonts.families[&FontFamily::Proportional].clone();
     let folder = env_path("SystemRoot").unwrap_or_default().join("Fonts");
@@ -155,6 +177,14 @@ fn fonts() -> FontDefinitions {
         (icons(), &["SegoeIcons.ttf", "segmdl2.ttf"]),
     ] {
         let mut names = fallback.clone();
+        let extra = extra.map(|[normal, bold]| if family == semibold() { bold } else { normal });
+        if let Some(name) = extra
+            && let Ok(bytes) = std::fs::read(folder.join(name))
+        {
+            let data = FontData::from_owned(bytes);
+            fonts.font_data.insert(name.into(), data.into());
+            names.insert(0, name.into());
+        }
         let font = files
             .iter()
             .find_map(|file| Some((*file, std::fs::read(folder.join(file)).ok()?)));
@@ -191,7 +221,7 @@ pub fn theme_ready(ctx: &Context) -> bool {
 pub const ROW_HEIGHT: f32 = 28.0;
 
 pub fn apply_theme(ctx: &Context) {
-    ctx.set_fonts(fonts());
+    ctx.set_fonts(fonts(None));
     for theme in [Theme::Dark, Theme::Light] {
         color::use_theme(theme);
         ctx.style_mut_of(theme, set_style);
@@ -412,7 +442,7 @@ pub fn empty_page(
     ui.vertical_centered(|ui| {
         ui.label(icon(image, 46.0).color(color::accent()));
         ui.add_space(10.0);
-        ui.label(RichText::new(title).size(20.0).family(semibold()));
+        ui.label(RichText::new(title).font(title_font()));
         ui.add_space(2.0);
         ui.scope(|ui| {
             ui.set_max_width(520.0);
@@ -447,7 +477,19 @@ pub fn dropped(ui: &Ui) -> (Option<PathBuf>, bool) {
     })
 }
 
-/// Grande zone où lâcher un fichier ou un dossier, ou le choisir avec un bouton.
+fn title_font() -> FontId {
+    FontId::new(20.0, semibold())
+}
+
+/// Hauteur prise par les lignes suivantes d'un texte trop long pour une seule.
+pub fn extra_height(ui: &Ui, text: &str, font: FontId, width: f32) -> f32 {
+    let galley = (ui.painter()).layout(text.to_owned(), font, color::muted(), width);
+    let first = galley.rows.first().map_or(0.0, |row| row.size.y);
+    galley.size().y - first
+}
+
+/// Grande zone où lâcher un fichier ou un dossier, ou le choisir avec un bouton. `height`
+/// convient à un titre et un texte d'une seule ligne.
 pub fn drop_zone(
     ui: &mut Ui,
     height: f32,
@@ -457,6 +499,12 @@ pub fn drop_zone(
     text: &str,
     buttons: impl FnOnce(&mut Ui),
 ) {
+    let extra = [
+        (title, title_font()),
+        (text, TextStyle::Body.resolve(ui.style())),
+    ]
+    .map(|(text, font)| extra_height(ui, text, font, ui.available_width() - 48.0));
+    let height = height + extra[0] + extra[1];
     let size = vec2(ui.available_width(), height);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let (fill, tint) = if hovering {
@@ -545,6 +593,15 @@ pub fn notice(ui: &mut Ui, tint: Color32, text: &str) {
 pub fn place(ui: &mut Ui, rect: egui::Rect, layout: Layout, content: impl FnOnce(&mut Ui)) {
     let place = egui::UiBuilder::new().max_rect(rect).layout(layout);
     content(&mut ui.new_child(place));
+}
+
+/// Retour en arrière : touche Retour arrière, ou bouton du côté de la souris.
+pub fn wants_back(ui: &Ui) -> bool {
+    !ui.ctx().egui_wants_keyboard_input()
+        && ui.input(|input| {
+            input.key_pressed(egui::Key::Backspace)
+                || input.pointer.button_pressed(egui::PointerButton::Extra1)
+        })
 }
 
 /// Petit titre de rubrique.
@@ -698,6 +755,35 @@ pub fn paint_bar(ui: &Ui, rect: egui::Rect, fraction: f32, tint: Color32) {
     }
 }
 
+/// Roue d'attente. Celle d'egui redessine la fenêtre aussi vite que l'écran le permet, et
+/// prendrait du temps de calcul à l'analyse.
+pub fn spinner(ui: &mut Ui) {
+    const FRAME: Duration = Duration::from_millis(66);
+    let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    ui.ctx().request_repaint_after(FRAME);
+    let turn = (ui.input(|input| input.time) % 1.2) as f32 / 1.2 * std::f32::consts::TAU;
+    let points = (0..=20).map(|step| {
+        let angle = turn + step as f32 / 20.0 * 4.4;
+        rect.center() + egui::Vec2::angled(angle) * 7.0
+    });
+    let stroke = Stroke::new(2.0, ui.visuals().text_color());
+    let line = egui::Shape::line(points.collect(), stroke);
+    ui.painter().add(line);
+}
+
+/// À tenir à jour à chaque image : une page change quelque chose sur le PC.
+pub fn set_working(ctx: &Context, working: bool) {
+    ctx.data_mut(|data| data.insert_temp(Id::unique("travail-en-cours"), working));
+}
+
+/// Vrai tant que relancer Balai couperait un travail, sur cette page ou une autre.
+pub fn is_working(ctx: &Context) -> bool {
+    ctx.data(|data| data.get_temp(Id::unique("travail-en-cours"))) == Some(true)
+}
+
 /// Progression d'une tâche, avec un bouton pour l'annuler.
 pub fn progress(ui: &mut Ui, progress: &Progress) {
     ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -706,7 +792,7 @@ pub fn progress(ui: &mut Ui, progress: &Progress) {
     let total = progress.total_bytes.load(Relaxed);
     card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.spinner();
+            spinner(ui);
             ui.label(RichText::new(lang::text(progress.stage())).family(semibold()));
             ui.label(muted(if total > 0 {
                 tr!("{} sur {}", format_size(bytes), format_size(total))
@@ -796,7 +882,7 @@ pub fn file_row(
     ui: &mut Ui,
     selected: Option<&mut bool>,
     path: &Path,
-    age: String,
+    note: RichText,
     size: u64,
 ) -> bool {
     let mut changed = false;
@@ -819,7 +905,7 @@ pub fn file_row(
                     76.0,
                     RichText::new(format_size(size)).family(semibold()),
                 );
-                cell(ui, 100.0, muted(age));
+                cell(ui, 112.0, note);
             },
             |ui| {
                 let check = ui
@@ -832,7 +918,7 @@ pub fn file_row(
                 let folder = places::friendly(path.parent().unwrap_or(path));
                 ui.add(Label::new(name.into_owned()).truncate())
                     .on_hover_text(full);
-                ui.add(Label::new(muted(folder).small()).truncate());
+                ui.label(muted(keep_end(ui, &folder)).small());
             },
         );
     });
@@ -843,6 +929,28 @@ pub fn file_row(
         *selected = value;
     }
     changed || clicked
+}
+
+/// Raccourcit un chemin par le début : deux copies diffèrent surtout par la fin.
+fn keep_end(ui: &Ui, folder: &str) -> String {
+    let font = TextStyle::Small.resolve(ui.style());
+    let width = |text: &str| {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), color::muted());
+        galley.size().x
+    };
+    let mut text = folder.to_owned();
+    let mut rest = folder;
+    while width(&text) > ui.available_width() {
+        // Un seul nom, trop long : le texte sera coupé au bord de la colonne.
+        let Some((_, end)) = rest.split_once(places::separator()) else {
+            break;
+        };
+        rest = end;
+        text = format!("…{}{rest}", places::separator());
+    }
+    text
 }
 
 /// Choix d'une taille dans une liste.

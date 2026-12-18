@@ -197,6 +197,7 @@ pub fn show(ui: &mut Ui, scene: &Scene) -> Option<Move> {
     let hovered = responses.iter().position(Response::hovered);
 
     let places = Places::new(scene.path, &bubbles);
+    let counts = places.counts(bubbles.len(), scene.links);
     let lines = if scene.options.links {
         places.lines(scene.links, scene.focus)
     } else {
@@ -298,7 +299,7 @@ pub fn show(ui: &mut Ui, scene: &Scene) -> Option<Move> {
         if scene.options.names && outside && grown == 1.0 && !faded {
             small_label(&painter, bubble, area, &bubbles, &mut labels);
         }
-        let (leaving, broken) = places.count(index, scene.links);
+        let (leaving, broken) = counts[index];
         if scene.options.links && broken > 0 {
             let dot = pos + Vec2::angled(-TAU / 8.0) * radius;
             let edge = Stroke::new(2.0, color::background());
@@ -463,14 +464,16 @@ impl Places {
         lines
     }
 
-    /// Liens rangés dans cette bulle, et ceux d'entre eux qui sont cassés.
-    fn count(&self, index: usize, links: &[&Link]) -> (u64, u64) {
-        let (mut all, mut broken) = (0, 0);
-        for link in links.iter().filter(|l| self.source(l) == Some(index)) {
-            all += 1;
-            broken += u64::from(link.state == LinkState::Broken);
+    /// Pour chaque bulle : les liens qui y sont rangés, et ceux d'entre eux qui sont cassés.
+    fn counts(&self, bubbles: usize, links: &[&Link]) -> Vec<(u64, u64)> {
+        let mut counts = vec![(0, 0); bubbles];
+        for link in links {
+            if let Some(index) = self.source(link) {
+                counts[index].0 += 1;
+                counts[index].1 += u64::from(link.state == LinkState::Broken);
+            }
         }
-        (all, broken)
+        counts
     }
 }
 
@@ -1025,7 +1028,7 @@ mod tests {
         let lines = places.lines(&links, &all[1..2]);
         assert_eq!(lines.len(), 1, "même trait, une seule fois");
         assert!(lines[0].focused);
-        assert_eq!(places.count(lines[0].from, &links), (4, 1));
+        assert_eq!(places.counts(bubbles.len(), &links)[lines[0].from], (4, 1));
     }
 
     #[test]

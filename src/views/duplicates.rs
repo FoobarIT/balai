@@ -1,5 +1,6 @@
 use super::disk::recycle_summary;
 use super::{Headline, Refused};
+use crate::engine::collections::Kind;
 use crate::engine::duplicates::{self, Group, Keep, Options, Role};
 use crate::engine::task::{Task, take_finished};
 use crate::engine::util::{count_of, format_age, format_size};
@@ -25,18 +26,39 @@ pub struct DuplicatesView {
     drives: Vec<PathBuf>,
     options: Options,
     searching: Option<Task<Option<Vec<Group>>>>,
-    recycling: Option<Task<RecycleReport>>,
+    /// Donne aussi le nombre de copies laissées en place par sécurité.
+    recycling: Option<Task<(RecycleReport, usize)>>,
     /// `None` tant qu'aucune recherche n'a abouti.
     groups: Option<Vec<Group>>,
     /// Lignes affichées, dans l'ordre : un en-tête puis les copies de chaque groupe.
     rows: Vec<Row>,
+    /// Nombre de fichiers affichables de chaque type.
+    kinds: Vec<(Kind, usize)>,
+    /// Seul type affiché ; `None` pour tous.
+    kind: Option<Kind>,
     /// Montre aussi les fichiers sans doute utiles à chaque endroit.
     show_needed: bool,
     keep: Keep,
-    confirming: Option<Vec<PathBuf>>,
+    confirming: bool,
+    totals: Totals,
     message: Option<String>,
     pub refused: Refused,
     advanced: bool,
+}
+
+/// Sommes affichées. Les refaire à chaque image ralentirait les très longues listes.
+#[derive(Default)]
+struct Totals {
+    /// Place à récupérer, tous types confondus.
+    all_wasted: u64,
+    /// Fichiers sans doute utiles partout, tous types confondus.
+    needed: usize,
+    /// Pour le type affiché : place à récupérer, fichiers concernés, fichiers à vérifier.
+    wasted: u64,
+    useful: usize,
+    unsure: usize,
+    selected: usize,
+    selected_size: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -55,9 +77,12 @@ impl Default for DuplicatesView {
             recycling: None,
             groups: None,
             rows: Vec::new(),
+            kinds: Vec::new(),
+            kind: None,
             show_needed: false,
-            keep: Keep::Oldest,
-            confirming: None,
+            keep: Keep::Best,
+            confirming: false,
+            totals: Totals::default(),
             message: None,
             refused: Refused::default(),
             advanced: false,
@@ -74,10 +99,10 @@ impl DuplicatesView {
                 self.cancel_search();
                 self.groups = None;
                 self.rows.clear();
-                self.confirming = None;
+                self.confirming = false;
             }
             self.options = SAFE_OPTIONS;
-            self.keep = Keep::Oldest;
+            self.keep = Keep::Best;
         }
     }
 
@@ -98,7 +123,11 @@ impl DuplicatesView {
 
     pub fn headline(&self) -> Option<Headline> {
         let groups = self.groups.as_ref()?;
-        let wasted = groups.iter().map(Group::wasted).sum();
+        let wasted = if groups.is_empty() {
+            0
+        } else {
+            self.totals.all_wasted
+        };
         let useful = wasted > 0;
         Some(Headline {
             title: if useful {
@@ -144,7 +173,7 @@ impl DuplicatesView {
             None | Some(Some(None)) => {}
         }
         match take_finished(&mut self.recycling) {
-            Some(Some(report)) => self.recycled(report),
+            Some(Some((report, left))) => self.recycled(report, left),
             Some(None) => {
                 self.message = Some(tr!("Une erreur interne a interrompu la suppression.").into());
             }
@@ -158,18 +187,70 @@ impl DuplicatesView {
     }
 
     fn list_rows(&mut self) {
-        let groups = self.groups.iter().flatten().enumerate();
+        let count = |kind| {
+            let groups = self.groups.iter().flatten();
+            let visible = groups.filter(|g| self.show_needed || !g.is_needed());
+            visible.filter(|g| g.kind == kind).count()
+        };
+        let mut kinds = Kind::ALL.map(|kind| (kind, count(kind))).to_vec();
+        kinds.retain(|&(_, count)| count > 0);
+        self.kinds = kinds;
+        // Plus rien de ce type : mieux vaut tout montrer qu'une page vide.
+        let kind = self.kind;
+        if !self.kinds.iter().any(|&(k, _)| Some(k) == kind) {
+            self.kind = None;
+        }
+        let shown = |group: &Group| {
+            (self.show_needed || !group.is_needed()) && self.kind.is_none_or(|k| k == group.kind)
+        };
+        // Rien de coché ne doit rester hors de vue.
+        for group in self.groups.iter_mut().flatten().filter(|g| !shown(g)) {
+            group.files.iter_mut().for_each(|f| f.selected = false);
+        }
+        let groups = || self.groups.iter().flatten();
+        let in_kind = || groups().filter(|g| self.kind.is_none_or(|k| k == g.kind));
+        self.totals = Totals {
+            all_wasted: groups().map(Group::wasted).sum(),
+            needed: groups().filter(|g| g.is_needed()).count(),
+            wasted: in_kind().map(Group::wasted).sum(),
+            useful: in_kind().filter(|g| g.wasted() > 0).count(),
+            unsure: in_kind()
+                .filter(|g| g.wasted() == 0 && !g.is_needed())
+                .count(),
+            ..Totals::default()
+        };
+        let groups = groups().enumerate();
         self.rows = groups
-            .filter(|(_, group)| self.show_needed || !group.is_needed())
+            .filter(|(_, group)| shown(group))
             .flat_map(|(g, group)| {
                 let files = (0..group.files.len()).map(move |f| Row::File(g, f));
                 std::iter::once(Row::Header(g)).chain(files)
             })
             .collect();
+        self.count_selected();
     }
 
-    fn recycled(&mut self, report: RecycleReport) {
-        self.message = Some(recycle_summary(&report));
+    /// À refaire dès qu'une case change.
+    fn count_selected(&mut self) {
+        let groups = || self.groups.iter().flatten();
+        let selected = groups().map(Group::selected).sum();
+        let selected_size = groups().map(|g| g.size * g.selected() as u64).sum();
+        self.totals.selected = selected;
+        self.totals.selected_size = selected_size;
+    }
+
+    fn recycled(&mut self, report: RecycleReport, left: usize) {
+        let mut message = String::new();
+        if left > 0 {
+            message = tr!(
+                "Par sécurité, {} laissée en place : un fichier a changé depuis la recherche.",
+                count_of(left as u64, "copie")
+            );
+        }
+        if left == 0 || !report.deleted.is_empty() || !report.failed.is_empty() {
+            message = format!("{} {message}", recycle_summary(&report));
+        }
+        self.message = Some(message.trim_end().to_owned());
         self.refused = Refused::new(report.failed);
         let deleted: HashSet<PathBuf> = report.deleted.into_iter().collect();
         let mut groups = self.groups.take().unwrap_or_default();
@@ -225,11 +306,11 @@ impl DuplicatesView {
             None => {}
         }
 
-        if let Some(paths) = &self.confirming {
+        if self.confirming {
             let body = tr!(
                 "{} à jeter. Un exemplaire de chaque fichier est gardé. \
                  En cas d'erreur, vous pourrez récupérer les autres dans la Corbeille de Windows.",
-                count_of(paths.len() as u64, "copie")
+                count_of(self.totals.selected as u64, "copie")
             );
             if let Some(accepted) = ui::confirm(
                 &ctx,
@@ -238,9 +319,16 @@ impl DuplicatesView {
                 tr!("Mettre à la Corbeille"),
                 ui::Effect::CanUndo,
             ) {
-                let paths = self.confirming.take().unwrap_or_default();
+                self.confirming = false;
                 if accepted {
-                    self.recycling = Some(ui::spawn(&ctx, move |p| winapi::recycle(paths, p)));
+                    let groups = self.groups.iter().flatten();
+                    let chosen: Vec<Group> = groups.filter(|g| g.selected() > 0).cloned().collect();
+                    self.recycling = Some(ui::spawn(&ctx, move |progress| {
+                        let wanted: usize = chosen.iter().map(Group::selected).sum();
+                        let paths: Vec<_> = chosen.iter().flat_map(Group::safe_to_delete).collect();
+                        let left = wanted - paths.len();
+                        (winapi::recycle(paths, progress), left)
+                    }));
                 }
             }
         }
@@ -303,12 +391,11 @@ impl DuplicatesView {
 
     /// Dit ce qui a été laissé de côté, et permet de le voir.
     fn needed_notice(&mut self, ui: &mut Ui) {
-        let groups = self.groups.iter().flatten();
-        let needed = groups.filter(|g| g.is_needed()).count();
+        let needed = self.totals.needed;
         if needed == 0 {
             return;
         }
-        if needed == self.groups.iter().flatten().count() {
+        if needed == self.groups.as_ref().map_or(0, Vec::len) {
             ui.label(RichText::new(tr!("Aucun doublon inutile")).size(16.0));
         }
         ui.label(muted(tr!(
@@ -323,40 +410,66 @@ impl DuplicatesView {
         };
         if ui.button(label).clicked() {
             self.show_needed ^= true;
-            if !self.show_needed {
-                // Rien de coché ne doit rester hors de vue.
-                let groups = self.groups.iter_mut().flatten();
-                for group in groups.filter(|g| g.is_needed()) {
-                    group.files.iter_mut().for_each(|f| f.selected = false);
-                }
-            }
             self.list_rows();
         }
         ui.add_space(8.0);
     }
 
+    /// Boutons « Images », « Vidéos »… pour ne voir qu'un type de fichier.
+    fn kind_choice(&mut self, ui: &mut Ui) {
+        if self.kinds.len() < 2 {
+            return;
+        }
+        let before = self.kind;
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.kind, None, tr!("Tout"));
+            for &(kind, count) in &self.kinds {
+                let label = crate::lang::oriented(&format!("{} ({count})", kind_label(kind)));
+                ui.selectable_value(&mut self.kind, Some(kind), label);
+            }
+        });
+        ui.add_space(4.0);
+        if self.kind != before {
+            self.list_rows();
+        }
+    }
+
     fn results(&mut self, ui: &mut Ui) {
         self.needed_notice(ui);
+        self.kind_choice(ui);
         let Some(groups) = &mut self.groups else {
             return;
         };
         if self.rows.is_empty() {
             return;
         }
-        let wasted: u64 = groups.iter().map(Group::wasted).sum();
-        let useful = groups.iter().filter(|g| !g.is_needed()).count();
-        let selected: usize = groups.iter().map(Group::selected).sum();
-        let selected_size: u64 = groups.iter().map(|g| g.size * g.selected() as u64).sum();
+        let kind = self.kind;
+        let in_kind = |g: &Group| kind.is_none_or(|k| k == g.kind);
+        let Totals {
+            wasted,
+            useful,
+            unsure,
+            selected,
+            selected_size,
+            ..
+        } = self.totals;
+        let mut changed = false;
 
-        ui.label(
-            RichText::new(tr!(
+        if wasted > 0 {
+            let title = tr!(
                 "{} à récupérer : {} en plusieurs exemplaires",
                 format_size(wasted),
                 count_of(useful as u64, "fichier")
-            ))
-            .size(16.0)
-            .family(ui::semibold()),
-        );
+            );
+            ui.label(RichText::new(title).size(16.0).family(ui::semibold()));
+        }
+        if unsure > 0 {
+            ui.label(muted(tr!(
+                "{} à vérifier vous-même : rien ne dit qu'une copie est de trop. Balai ne coche \
+                 jamais ces cas.",
+                count_of(unsure as u64, "fichier")
+            )));
+        }
         ui.horizontal_wrapped(|ui| {
             if self.advanced {
                 ui.label(tr!("Garder"));
@@ -364,7 +477,7 @@ impl DuplicatesView {
                     .selected_text(keep_label(self.keep))
                     .width(180.0)
                     .show_ui(ui, |ui| {
-                        for keep in [Keep::Oldest, Keep::Newest, Keep::ShortestPath] {
+                        for keep in [Keep::Best, Keep::Oldest, Keep::Newest, Keep::ShortestPath] {
                             ui.selectable_value(&mut self.keep, keep, keep_label(keep));
                         }
                     });
@@ -372,11 +485,14 @@ impl DuplicatesView {
             if ui
                 .button(tr!("Cocher les copies en trop"))
                 .on_hover_text(tr!("Un exemplaire de chaque fichier reste décoché, ainsi que les copies qui semblent utiles")).clicked() {
-                groups.iter_mut().for_each(|g| g.select_all_but(self.keep));
+                let groups = groups.iter_mut().filter(|g| in_kind(g));
+                groups.for_each(|g| g.select_all_but(self.keep));
+                changed = true;
             }
             if ui.button(tr!("Tout décocher")).clicked() {
                 let files = groups.iter_mut().flat_map(|g| &mut g.files);
                 files.for_each(|f| f.selected = false);
+                changed = true;
             }
         });
         let mut asked = false;
@@ -385,15 +501,7 @@ impl DuplicatesView {
             asked = ui.add_enabled(selected > 0, ui::primary(&label)).clicked();
         });
         if asked {
-            let paths: Vec<_> = groups.iter().flat_map(Group::safe_to_delete).collect();
-            let refused = selected - paths.len();
-            self.message = (refused > 0).then(|| {
-                tr!(
-                    "Par sécurité, {} laissée en place : un fichier a changé depuis la recherche.",
-                    count_of(refused as u64, "copie")
-                )
-            });
-            self.confirming = (!paths.is_empty()).then_some(paths);
+            self.confirming = true;
         }
         ui.label(muted(tr!(
             "Le logiciel voit que ces fichiers sont identiques, pas s'ils vous sont utiles. \
@@ -413,13 +521,19 @@ impl DuplicatesView {
                         Row::File(g, f) => {
                             let group = &mut groups[g];
                             let size = group.size;
+                            let choosing = group.selected() > 0;
                             let file = &mut group.files[f];
-                            let age = match file.role {
-                                Role::Copy => format_age(file.modified),
-                                Role::Backup => tr!("Sauvegarde ?").to_owned(),
-                                Role::Needed => tr!("Utile ici ?").to_owned(),
+                            let note = match file.role {
+                                Role::Copy if choosing && !file.selected => {
+                                    RichText::new(tr!("Gardé")).color(color::success())
+                                }
+                                Role::Copy => muted(format_age(file.modified)),
+                                Role::Backup => muted(tr!("Sauvegarde ?")),
+                                Role::Needed => muted(tr!("Utile ici ?")),
+                                Role::Unsure => muted(tr!("À vérifier")),
                             };
-                            ui::file_row(ui, Some(&mut file.selected), &file.path, age, size);
+                            changed |=
+                                ui::file_row(ui, Some(&mut file.selected), &file.path, note, size);
                             // Toujours garder au moins un exemplaire.
                             if group.selected() == group.files.len() {
                                 group.files[f].selected = false;
@@ -433,6 +547,9 @@ impl DuplicatesView {
                 }
             },
         );
+        if changed {
+            self.count_selected();
+        }
     }
 }
 
@@ -448,6 +565,9 @@ fn header_row(ui: &mut Ui, group: &Group) {
             );
             ui.label(muted(match group.wasted() {
                 0 if group.is_needed() => tr!("sans doute utile à chaque endroit").to_owned(),
+                0 if group.files.iter().any(|f| f.role == Role::Unsure) => {
+                    tr!("à vérifier vous-même").to_owned()
+                }
                 0 => tr!("sans doute une copie de sauvegarde").to_owned(),
                 wasted => tr!("{} à récupérer", format_size(wasted)),
             }));
@@ -457,8 +577,20 @@ fn header_row(ui: &mut Ui, group: &Group) {
 
 fn keep_label(keep: Keep) -> &'static str {
     match keep {
+        Keep::Best => tr!("le mieux rangé"),
         Keep::Oldest => tr!("le plus ancien"),
         Keep::Newest => tr!("le plus récent"),
         Keep::ShortestPath => tr!("le chemin le plus court"),
+    }
+}
+
+fn kind_label(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Image => tr!("Images"),
+        Kind::Video => tr!("Vidéos"),
+        Kind::Audio => tr!("Audio"),
+        Kind::Document => tr!("Documents"),
+        Kind::Archive => tr!("Archives et installateurs"),
+        Kind::Other => tr!("Autres"),
     }
 }

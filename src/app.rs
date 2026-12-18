@@ -1,7 +1,7 @@
 //! Fenêtre principale : navigation et aiguillage vers les pages.
 
 use crate::engine::{moving, update, winapi};
-use crate::tr;
+use crate::lang::{self, Lang};
 use crate::ui::{self, color, icon, semibold};
 use crate::views::Page;
 use crate::views::blocked::BlockedView;
@@ -16,6 +16,7 @@ use crate::views::moving::MovingView;
 use crate::views::options::{History, Options, Updates};
 use crate::views::startup::StartupView;
 use crate::views::uninstall::UninstallView;
+use crate::{rtl, tr};
 use eframe::egui::{
     self, Align, ColorImage, Context, Frame, Layout, Margin, Panel, RichText, ScrollArea,
     TextureHandle, TextureOptions, Ui, vec2,
@@ -29,6 +30,17 @@ pub struct App {
     page: Page,
     options: Options,
     updates: Updates,
+    /// Les doublons attendent la fin de la mesure de l'espace : un disque lent ferait mal
+    /// les deux à la fois.
+    duplicates_waiting: bool,
+    /// L'utilisateur a voulu fermer la fenêtre pendant un travail.
+    closing: bool,
+    /// Il a accepté que Balai se ferme tout seul à la fin.
+    close_after: bool,
+    /// Balai change quelque chose sur le PC : déplacement, suppression…
+    working: bool,
+    /// Une longue tâche était en cours à l'image précédente.
+    was_busy: bool,
     /// Thème déjà appliqué à la barre de titre.
     title_bar: Option<bool>,
     home: HomeView,
@@ -51,6 +63,11 @@ impl App {
             page: Page::Home,
             options: storage.map(Options::load).unwrap_or_default(),
             updates: Updates::default(),
+            duplicates_waiting: false,
+            closing: false,
+            close_after: false,
+            working: false,
+            was_busy: false,
             title_bar: None,
             home: HomeView::default(),
             clean: CleanView::default(),
@@ -251,7 +268,7 @@ impl App {
                 searching: tr!("Recherche des fichiers en double…"),
                 icon: icon::COPIES,
                 button: tr!("Trier"),
-                busy: self.duplicates.busy(),
+                busy: self.duplicates.busy() || self.duplicates_waiting,
                 headline: self.duplicates.headline(),
             },
             Card {
@@ -297,13 +314,17 @@ impl App {
                 self.drives.check(ctx);
                 self.leftovers.search(ctx);
                 self.clean.measure(ctx);
-                self.duplicates.search(ctx);
                 self.disk.start_all(ctx);
+                self.duplicates_waiting = self.disk.has_slow_drive();
+                if !self.duplicates_waiting {
+                    self.duplicates.search(ctx);
+                }
             }
             HomeAction::AnalyzeFaster => {
                 disk::go_faster(ctx, Path::new(""), winapi::HOME_PAGE);
             }
             HomeAction::Stop => {
+                self.duplicates_waiting = false;
                 self.clean.cancel_search();
                 self.duplicates.cancel_search();
                 self.disk.cancel_search();
@@ -314,6 +335,51 @@ impl App {
                 self.disk.start(ctx, root);
                 self.page = Page::Disk;
             }
+        }
+    }
+
+    /// Fait clignoter l'icône de la barre des tâches si un travail finit hors de vue.
+    fn announce_end(&mut self, ctx: &Context) {
+        let busy = self.clean.busy()
+            || self.disk.busy()
+            || self.duplicates.busy()
+            || self.duplicates_waiting
+            || self.moving.is_changing();
+        if self.was_busy && !busy && !ctx.input(|input| input.focused) {
+            let attention = egui::UserAttentionType::Informational;
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(attention));
+        }
+        self.was_busy = busy;
+    }
+
+    /// Fermer pendant un travail le couperait en plein milieu : on demande d'abord.
+    fn hold_window(&mut self, ctx: &Context) {
+        if self.working && ctx.input(|input| input.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.closing = true;
+        }
+        if !self.working {
+            self.closing = false;
+            if std::mem::take(&mut self.close_after) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        if !self.closing {
+            return;
+        }
+        let answer = ui::confirm(
+            ctx,
+            tr!("Fermer Balai à la fin ?"),
+            tr!(
+                "Balai travaille encore sur vos fichiers. Le couper maintenant laisserait ce \
+                 travail à moitié fait. Il peut se fermer tout seul dès qu'il a fini."
+            ),
+            tr!("Fermer à la fin"),
+            ui::Effect::CanUndo,
+        );
+        if let Some(yes) = answer {
+            self.closing = false;
+            self.close_after = yes;
         }
     }
 
@@ -336,12 +402,24 @@ impl App {
         self.leftovers.poll(&ctx);
         self.uninstall.poll(&ctx);
         self.updates.poll();
-        self.disk.must_stay_open = self.clean.is_changing()
+        if self.duplicates_waiting && !self.disk.busy() {
+            self.duplicates_waiting = false;
+            self.duplicates.search(&ctx);
+        }
+        self.announce_end(&ctx);
+        let working = self.clean.is_changing()
             || self.duplicates.is_changing()
             || self.blocked.is_changing()
             || self.moving.is_changing()
             || self.leftovers.is_changing()
             || self.uninstall.is_changing();
+        if working != self.working {
+            winapi::keep_awake(working);
+        }
+        self.working = working;
+        self.disk.must_stay_open = working;
+        ui::set_working(&ctx, working);
+        self.hold_window(&ctx);
         if self.disk.take_uninstall_request() {
             self.open(&ctx, Page::Uninstall);
         }
@@ -407,6 +485,9 @@ impl App {
                     }
                 }
             });
+        if lang::current() == Lang::Arabic {
+            rtl::reorder(&ctx);
+        }
     }
 }
 
@@ -457,9 +538,9 @@ mod tests {
     use super::*;
     use crate::engine::util::testing::{TempDir, junction};
     use crate::views::map::{Detail, Tint};
-    use crate::views::options::Language;
     use eframe::egui::ThemePreference;
     use egui_kittest::{Harness, kittest::Queryable};
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     type Window<'a> = Harness<'a, App>;
@@ -480,6 +561,9 @@ mod tests {
                 },
                 App::new(&Context::default(), None),
             );
+        // Comme eframe : les caractères absents de nos polices viennent de celles de Windows.
+        let windows_fonts = egui_system_font_provider::SystemFontProvider::new();
+        harness.ctx.add_font_provider(Arc::new(windows_fonts));
         harness.run_steps(3);
         harness
     }
@@ -761,11 +845,47 @@ mod tests {
     }
 
     #[test]
+    fn duplicates_can_be_shown_by_kind() {
+        let dir = TempDir::new();
+        let file = |name: &str, byte| dir.file(name, &vec![byte; 2 << 20]);
+        for (name, byte) in [("plage.jpg", 1), ("film.mp4", 2), ("facture.pdf", 3)] {
+            file(&format!("Rangé/{name}"), byte);
+            file(&format!("À trier/{name}"), byte);
+        }
+        // Utilisé par un projet : montré, mais jamais coché.
+        file("Films/clip.mp4", 4);
+        file("Montage/clip.mp4", 4);
+        dir.file("Montage/montage.projet", b"x");
+        let mut harness = open_app();
+        let ctx = harness.ctx.clone();
+        harness.state_mut().duplicates.set_root(dir.0.clone());
+        click(&mut harness, "Fichiers en double");
+        harness.state_mut().duplicates.search(&ctx);
+        wait_for(&mut harness, "Cocher les copies en trop");
+        click(&mut harness, "Cocher les copies en trop");
+        assert!(is_shown(&harness, "Mettre à la Corbeille (6,0 Mo)"));
+        assert!(is_shown(&harness, "À vérifier"));
+        capture(&mut harness, "types-tout");
+
+        // Ce qui n'est plus affiché n'est plus coché.
+        click(&mut harness, "Vidéos (2)");
+        assert!(harness.query_by_label_contains("plage.jpg").is_none());
+        assert!(is_shown(&harness, "Mettre à la Corbeille (2,0 Mo)"));
+        click(&mut harness, "Documents (1)");
+        assert!(is_shown(&harness, "Mettre à la Corbeille (0 o)"));
+        click(&mut harness, "Cocher les copies en trop");
+        assert!(is_shown(&harness, "Mettre à la Corbeille (2,0 Mo)"));
+        capture(&mut harness, "types-documents");
+        click(&mut harness, "Tout");
+        assert!(is_shown(&harness, "Mettre à la Corbeille (2,0 Mo)"));
+    }
+
+    #[test]
     fn duplicates_go_to_the_recycle_bin_after_confirmation() {
         let dir = TempDir::new();
         let content: Vec<u8> = (0..2_000_000u32).map(|i| (i % 251) as u8).collect();
-        let first = dir.file("a.bin", &content);
-        let second = dir.file("copies/une copie.bin", &content);
+        let first = dir.file("a.jpg", &content);
+        let second = dir.file("copies/une copie.jpg", &content);
         dir.file("seul.bin", &vec![3; 2_000_000]);
         let remaining = || [&first, &second].iter().filter(|p| p.exists()).count();
 
@@ -1134,7 +1254,7 @@ mod tests {
             "simple au premier lancement"
         );
         let wanted = Options {
-            language: Language::English,
+            language: Some(Lang::English),
             theme: ThemePreference::Light,
             zoom: 115,
             advanced: true,
@@ -1222,6 +1342,63 @@ mod tests {
         capture(&mut harness, "maj-badge");
     }
 
+    /// Chaque page s'affiche dans chaque langue, même dans la plus petite fenêtre.
+    #[test]
+    fn every_page_is_shown_in_every_language() {
+        use crate::engine::uninstall::Software;
+        let dir = TempDir::new();
+        for name in ["Photos/plage.jpg", "Photos/plage (1).jpg", "Notes/a.pdf"] {
+            dir.file(name, &vec![name.len() as u8 % 2; 2 << 20]);
+        }
+        dir.file("Photos/été.mp4", &vec![7; 3 << 20]);
+        dir.file("Tri/été.mp4", &vec![7; 3 << 20]);
+        let mut harness = open_app();
+        let ctx = harness.ctx.clone();
+        let list = ["Pixel Studio", "Harbor Mail", "Tiny Racer"].map(Software::example);
+        harness.state_mut().uninstall.set_software(list.into());
+        harness.state_mut().duplicates.set_root(dir.0.clone());
+        harness.state_mut().duplicates.search(&ctx);
+        wait_until(&mut harness, "doublons", |h| !h.state().duplicates.busy());
+        harness.state_mut().disk.start(&ctx, dir.0.clone());
+        wait_until(&mut harness, "analyse", |h| h.state().disk.scan().is_some());
+
+        for lang in Lang::ALL {
+            let app = harness.state_mut();
+            app.options.language = Some(lang);
+            app.apply_options(&ctx);
+            harness.run_steps(4);
+            for (page, name) in [
+                ("Accueil", "accueil"),
+                ("Nettoyer", "nettoyer"),
+                ("Espace utilisé", "espace"),
+                ("Carte", "carte"),
+                ("Fichiers en double", "doublons"),
+                ("Déplacer un dossier", "deplacer"),
+                ("Désinstaller", "desinstaller"),
+                ("Forcer une suppression", "forcer"),
+                ("Options", "options"),
+            ] {
+                let label = crate::lang::text(page);
+                let menu = harness
+                    .query_all_by_label(label)
+                    .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
+                let menu = menu.unwrap_or_else(|| panic!("{lang:?}, absent du menu : {page}"));
+                assert!(menu.rect().right() < 260.0, "{lang:?}, trop long : {page}");
+                menu.click();
+                harness.run_steps(3);
+                wait_until(&mut harness, "mesure", |h| !h.state().clean.busy());
+                for (size, suffix) in [(vec2(860.0, 560.0), "-petit"), (vec2(1120.0, 740.0), "")] {
+                    harness.set_size(size);
+                    harness.run_steps(3);
+                    capture(
+                        &mut harness,
+                        &format!("lang-{}-{name}{suffix}", lang.code()),
+                    );
+                }
+            }
+        }
+    }
+
     /// Sert aussi aux images du README : rien n'y vient du PC.
     #[test]
     fn english_tour_with_sample_data() {
@@ -1268,7 +1445,7 @@ mod tests {
         let mut harness = open_app();
         let ctx = harness.ctx.clone();
         let app = harness.state_mut();
-        app.options.language = Language::English;
+        app.options.language = Some(Lang::English);
         app.apply_options(&ctx);
         app.disk.set_scan(folder("", total, drives));
         harness.run_steps(3);

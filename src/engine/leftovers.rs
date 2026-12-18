@@ -6,7 +6,7 @@
 //! ou un disque débranché ne prouvent rien.
 
 use super::task::Progress;
-use super::util::{env_path, is_inside, is_protected};
+use super::util::{self, env_path, is_inside, is_protected};
 use super::{startup, winapi};
 use crate::msg;
 use std::collections::BTreeMap;
@@ -696,6 +696,9 @@ fn recycle_files(leftover: &Leftover, progress: &Progress) -> Vec<PathBuf> {
     let folders = leftover.program.iter().chain(&leftover.data);
     let folders = folders.map(|(path, _)| path);
     let related = leftover.related.iter().map(|r| &r.path);
+    // Dernier contrôle : ces dossiers viennent de ce que les logiciels ont déclaré.
+    let (folders, refused): (Vec<&PathBuf>, Vec<&PathBuf>) =
+        folders.partition(|path| util::deletion_refusal(path).is_none());
     let files: Vec<PathBuf> = shortcuts.chain(folders).chain(related).cloned().collect();
     let shared =
         leftover.traces.iter().any(|t| t.all_users) || files.iter().any(|path| is_protected(path));
@@ -704,7 +707,9 @@ fn recycle_files(leftover: &Leftover, progress: &Progress) -> Vec<PathBuf> {
     } else {
         winapi::recycle(files, progress)
     };
-    report.failed
+    let mut failed = report.failed;
+    failed.extend(refused.into_iter().cloned());
+    failed
 }
 
 /// Rien n'est retiré du registre tant que la sauvegarde n'est pas écrite.

@@ -418,11 +418,12 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "balai"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "blake3",
  "eframe",
  "egui_kittest",
+ "egui_system_font_provider",
  "raw-window-handle",
  "rayon",
  "rfd",

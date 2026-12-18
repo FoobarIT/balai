@@ -223,7 +223,8 @@ fn text_at(bytes: &[u8], at: usize) -> Option<String> {
     clean(&bytes[..end])
 }
 
-/// Les textes sont complétés par des espaces ; certains appareils mettent n'importe quoi.
+/// Les textes sont complétés par des espaces. Certains appareils y laissent des caractères
+/// invalides.
 fn clean(bytes: &[u8]) -> Option<String> {
     let text: String = bytes
         .iter()

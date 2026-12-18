@@ -16,7 +16,7 @@ pub const ROOT: u32 = 5;
 /// Les premiers numéros sont réservés à NTFS. Windows ne montre pas ces fichiers.
 const FIRST_USER_FILE: u32 = 24;
 
-/// Au-delà, NTFS ne sait pas faire : c'est une fiche abîmée.
+/// NTFS ne gère pas de taille plus grande : au-delà, la fiche est abîmée.
 const LARGEST: u64 = 1 << 50;
 
 const CHUNK: u64 = 8 << 20;
@@ -156,7 +156,7 @@ fn load(volume: &File, progress: &Progress) -> Result<Table> {
             return Err(ErrorKind::Interrupted.into());
         }
         let next = offset + current.len() as u64;
-        // Pendant qu'un morceau est compris, le suivant est déjà lu.
+        // Pendant l'étude d'un morceau, le suivant est déjà en cours de lecture.
         let (following, done) = rayon::join(
             || stream.read(next, CHUNK),
             || parse_chunk(&mut current, offset, stream.record, progress),
@@ -629,7 +629,7 @@ fn u64_at(bytes: &[u8], offset: usize) -> Option<u64> {
     Some(little(bytes.get(offset..offset + 8)?))
 }
 
-/// Désignation d'un fichier : son numéro, et le nombre de fois où il a servi.
+/// Désignation d'un fichier : son numéro, et le nombre de fois où ce numéro a servi.
 fn reference(bytes: &[u8], offset: usize) -> Option<(u32, u16)> {
     let value = u64_at(bytes, offset)?;
     let id = u32::try_from(value & 0xFFFF_FFFF_FFFF).ok()?;

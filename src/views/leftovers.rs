@@ -208,7 +208,8 @@ impl LeftoversView {
                  l'accord d'un administrateur."
             ));
             let restart = Button::new(tr!("Relancer en administrateur"));
-            if ui.add_enabled(idle, restart).clicked() && winapi::restart_as_admin() {
+            let ready = idle && !ui::is_working(ui.ctx());
+            if ui.add_enabled(ready, restart).clicked() && winapi::restart_as_admin() {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             ui.add_space(4.0);

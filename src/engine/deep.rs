@@ -147,15 +147,18 @@ pub(super) fn complete(
         return;
     }
     left.data_keys = settings_keys(identity, &sources.software);
+    let skipped: HashSet<String> = others
+        .iter()
+        .chain([&left.folder])
+        .filter(|p| !p.as_os_str().is_empty())
+        .chain(left.data.iter().map(|(path, _)| path))
+        .map(|path| key_of(path))
+        .collect();
+    let parents = skipped.iter().flat_map(|key| Path::new(key).ancestors());
     let mut walk = Walk {
         identity,
-        skipped: others
-            .iter()
-            .chain([&left.folder])
-            .filter(|p| !p.as_os_str().is_empty())
-            .chain(left.data.iter().map(|(path, _)| path))
-            .cloned()
-            .collect(),
+        above: parents.map(|p| p.to_string_lossy().into_owned()).collect(),
+        skipped,
         found: Vec::new(),
         entries: 0,
         progress,
@@ -369,8 +372,10 @@ fn for_each_key(base: &str, all_users: bool, mut work: impl FnMut(&str, &windows
 
 struct Walk<'a> {
     identity: &'a Identity,
-    /// Dossiers des autres logiciels, et ceux déjà trouvés.
-    skipped: Vec<PathBuf>,
+    /// Dossiers des autres logiciels, et ceux déjà trouvés ; voir [`key_of`].
+    skipped: HashSet<String>,
+    /// Ces mêmes dossiers, et tous ceux qui les contiennent.
+    above: HashSet<String>,
     found: Vec<Related>,
     entries: usize,
     progress: &'a Progress,
@@ -388,12 +393,13 @@ impl Walk<'_> {
             self.entries += 1;
             let Ok(meta) = entry.metadata() else { continue };
             let path = entry.path();
-            if meta.is_symlink() || self.skipped.iter().any(|s| is_inside(&path, s)) {
+            // On descend depuis le haut : ce qui est dans un dossier ignoré n'est jamais visité.
+            if meta.is_symlink() || self.skipped.contains(&key_of(&path)) {
                 continue;
             }
             if meta.is_dir() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                let contains_skipped = self.skipped.iter().any(|s| is_inside(s, &path));
+                let contains_skipped = self.above.contains(&key_of(&path));
                 let ours = self.identity.is_name(&name) || self.identity.is_publisher(&name);
                 if ours && !contains_skipped {
                     if let Some(survey) = leftovers::survey(&path) {
@@ -426,6 +432,12 @@ impl Walk<'_> {
         let product = winapi::version_text(path, "ProductName");
         product.is_some_and(|p| self.identity.is_name(&p))
     }
+}
+
+/// En minuscules et sans « \ » final, comme Windows compare les chemins.
+fn key_of(path: &Path) -> String {
+    let path: PathBuf = path.components().collect();
+    path.to_string_lossy().to_lowercase()
 }
 
 fn is_windows_part(name: &str) -> bool {

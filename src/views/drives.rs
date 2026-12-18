@@ -1,7 +1,7 @@
 use super::Headline;
 use crate::engine::drives::{self, Drive, State};
 use crate::engine::task::{Task, take_finished};
-use crate::engine::util::{format_count, format_size};
+use crate::engine::util::{count_of, format_count, format_size};
 use crate::lang;
 use crate::tr;
 use crate::ui::{self, color, icon, muted, semibold};
@@ -90,7 +90,7 @@ impl DrivesView {
                 self.check(ui.ctx());
             }
             if self.busy() {
-                ui.spinner();
+                ui::spinner(ui);
                 ui.label(tr!("Lecture de l'état des disques…"));
             }
         });
@@ -273,6 +273,6 @@ fn time_on(hours: u64) -> String {
     let count = format_count(hours);
     match hours / 24 {
         0 | 1 => tr!("{} h", count),
-        days => tr!("{} h, soit {} jours", count, format_count(days)),
+        days => tr!("{} h, soit {}", count, count_of(days, "jour")),
     }
 }

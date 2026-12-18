@@ -231,7 +231,7 @@ impl CleanView {
             if self.advanced && !self.admin {
                 let response = ui
                     .add_enabled(
-                        idle,
+                        idle && !ui::is_working(&ctx),
                         eframe::egui::Button::new(tr!("Relancer en administrateur")),
                     )
                     .on_hover_text(tr!(
@@ -347,6 +347,8 @@ impl CleanView {
                     }
                 });
                 ui.vertical(|ui| {
+                    // Garde la place du total, à droite.
+                    ui.set_max_width(ui.available_width() - 200.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(lang::text(category.name)).family(ui::semibold()));
                         if !allowed {

@@ -170,7 +170,7 @@ pub fn delete(target: &Path, progress: &Progress) -> Option<Deletion> {
         return Some(Deletion::Blocked(found));
     }
     winapi::recycle_shared(vec![target.to_path_buf()], progress);
-    if std::fs::symlink_metadata(target).is_err() {
+    if util::is_gone(target) {
         return Some(Deletion::Done);
     }
     find(target, progress).map(Deletion::Refused)
@@ -401,7 +401,7 @@ mod tests {
         assert!(blocker.files.contains(&dir.0.join(r"Outil\occupe.exe")));
         assert!(!blocker.can_close() && blocker.can_force());
 
-        // Un numéro repris par un autre programme ne doit tromper personne.
+        // Si un autre programme a repris ce numéro, il ne doit pas être fermé.
         let mut other = blocker.clone();
         other.started += 1;
         other.force();

@@ -3,7 +3,7 @@ use crate::engine::util::format_size;
 use crate::tr;
 use crate::ui::{self, color, icon, muted, semibold};
 use eframe::egui::{
-    Align, Color32, Layout, Mesh, RichText, ScrollArea, Sense, Shape, Ui, pos2, vec2,
+    Align, Color32, Layout, Mesh, RichText, ScrollArea, Sense, Shape, TextStyle, Ui, pos2, vec2,
 };
 use std::path::PathBuf;
 use sysinfo::Disks;
@@ -189,7 +189,10 @@ fn hero(
             tr!("L'analyse ne supprime rien. C'est toujours vous qui décidez ensuite."),
         )
     };
-    let size = vec2(ui.available_width(), HEIGHT);
+    let width = ui.available_width();
+    let font = TextStyle::Body.resolve(ui.style());
+    let height = HEIGHT + ui::extra_height(ui, detail, font, width - 48.0);
+    let size = vec2(width, height);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
 
     // Un dégradé n'a pas de coins arrondis : deux bords unis les lui donnent.
@@ -222,7 +225,7 @@ fn hero(
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if busy {
-                ui.spinner();
+                ui::spinner(ui);
                 if ui.button(tr!("Arrêter l'analyse")).clicked() {
                     action = Some(HomeAction::Stop);
                 }
@@ -269,7 +272,7 @@ fn result_card(ui: &mut Ui, card: &Card, first: bool) -> bool {
             }
             ui.add_space(6.0);
             if card.busy {
-                ui.spinner();
+                ui::spinner(ui);
                 ui.label(card.searching);
                 return;
             }

@@ -1,6 +1,7 @@
 //! Les quelques appels directs à Windows, seul endroit avec du code `unsafe`.
 
 use super::task::Progress;
+use super::util::is_gone;
 use crate::msg;
 use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
@@ -30,9 +31,11 @@ use windows::Win32::Networking::WinHttp::{
 };
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, COPY_FILE_FAIL_IF_EXISTS, COPYPROGRESSROUTINE_PROGRESS,
-    CopyFileExW, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle,
-    GetFileVersionInfoSizeW, GetFileVersionInfoW, GetVolumeInformationW,
-    LPPROGRESS_ROUTINE_CALLBACK_REASON, PROGRESS_CANCEL, PROGRESS_CONTINUE, VerQueryValueW,
+    CopyFileExW, DELETE, FILE_DISPOSITION_INFO, FileDispositionInfo,
+    GETFINALPATHNAMEBYHANDLE_FLAGS, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle,
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, GetFinalPathNameByHandleW, GetVolumeInformationW,
+    LPPROGRESS_ROUTINE_CALLBACK_REASON, MOVEFILE_WRITE_THROUGH, MoveFileExW, PROGRESS_CANCEL,
+    PROGRESS_CONTINUE, SetFileInformationByHandle, VerQueryValueW,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -49,6 +52,10 @@ use windows::Win32::System::Ioctl::{
     StorageAdapterProtocolSpecificProperty, StorageDeviceProperty,
     StorageDeviceProtocolSpecificProperty, StorageDeviceSeekPenaltyProperty,
 };
+use windows::Win32::System::LibraryLoader::{
+    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+};
+use windows::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows::Win32::System::Services::{
     CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
     QueryServiceStatus, SC_MANAGER_CONNECT, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS,
@@ -66,11 +73,14 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::{
     FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE,
     FOFX_SHOWELEVATIONPROMPT, FOLDERID_CommonPrograms, FOLDERID_CommonStartup, FOLDERID_Desktop,
-    FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Programs,
-    FOLDERID_PublicDesktop, FOLDERID_Startup, FOLDERID_Videos, FileOperation, IFileOperation,
-    IShellItem, IShellLinkW, IsUserAnAdmin, KF_FLAG_DEFAULT, SEE_MASK_NOCLOSEPROCESS,
-    SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHEmptyRecycleBinW, SHGetKnownFolderPath,
-    SHQUERYRBINFO, SHQueryRecycleBinW, SLGP_RAWPATH, ShellExecuteExW, ShellExecuteW, ShellLink,
+    FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesCommon,
+    FOLDERID_ProgramFilesCommonX86, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86,
+    FOLDERID_Programs, FOLDERID_PublicDesktop, FOLDERID_Startup, FOLDERID_Videos, FOLDERID_Windows,
+    FileOperation, IFileOperation, IShellItem, IShellLinkW, IsUserAnAdmin, KF_FLAG_DEFAULT,
+    SEE_MASK_NOCLOSEPROCESS, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHEmptyRecycleBinW,
+    SHGetKnownFolderPath, SHQUERYRBINFO, SHQueryRecycleBinW, SLGP_RAWPATH, ShellExecuteExW,
+    ShellExecuteW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, EnumWindows, GW_OWNER, GetClassNameW, GetIconInfo, GetWindow,
@@ -299,9 +309,7 @@ fn recycle_with(paths: Vec<PathBuf>, ask_admin: bool, progress: &Progress) -> Re
             progress.add(batch.len() as u64, 0);
         }
     });
-    let (failed, deleted) = paths
-        .into_iter()
-        .partition(|p| std::fs::symlink_metadata(p).is_ok());
+    let (failed, deleted) = paths.into_iter().partition(|p| !is_gone(p));
     RecycleReport { deleted, failed }
 }
 
@@ -549,8 +557,8 @@ fn disks_behind(volume: &File) -> Option<Vec<u32>> {
     Some(disks.collect())
 }
 
-/// Numéro du disque physique derrière « C: », et s'il lit vite plusieurs fichiers à la
-/// fois. Seul un SSD déclaré l'est : le bras d'un disque à plateaux s'épuise en allers-retours.
+/// Numéro du disque physique derrière « C: », et `true` s'il lit vite plusieurs fichiers à la
+/// fois. Dans le doute, le disque est considéré comme lent.
 pub fn disk_of(letter: &str) -> Option<(u32, bool)> {
     let volume = open_device(letter)?;
     let query = words(&[StorageDeviceSeekPenaltyProperty.0 as u32, 0, 0]);
@@ -569,6 +577,105 @@ fn with_com<T>(work: impl FnOnce() -> T) -> T {
         unsafe { CoUninitialize() };
     }
     result
+}
+
+/// Dossiers de Windows et des logiciels, sous le nom de la variable qui les désigne.
+pub fn system_folders() -> Vec<(&'static str, PathBuf)> {
+    [
+        ("SystemRoot", FOLDERID_Windows),
+        ("ProgramFiles", FOLDERID_ProgramFiles),
+        ("ProgramFiles(x86)", FOLDERID_ProgramFilesX86),
+        ("ProgramW6432", FOLDERID_ProgramFilesX64),
+        ("ProgramData", FOLDERID_ProgramData),
+        ("CommonProgramFiles", FOLDERID_ProgramFilesCommon),
+        ("CommonProgramFiles(x86)", FOLDERID_ProgramFilesCommonX86),
+    ]
+    .into_iter()
+    .filter_map(|(name, id)| Some((name, known_folder(&id)?)))
+    .collect()
+}
+
+/// Les DLL viennent du dossier de Windows, jamais de celui de Balai : un programme
+/// malveillant pourrait y en déposer une. À appeler avant tout le reste.
+pub fn use_system_libraries() {
+    // SAFETY : simple réglage du processus, sans pointeur.
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
+/// Empêche la mise en veille tant qu'un travail est en cours. À appeler toujours depuis le
+/// même fil : Windows annule la demande à la fin de celui-ci.
+pub fn keep_awake(working: bool) {
+    let wanted = if working {
+        ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    } else {
+        ES_CONTINUOUS
+    };
+    // SAFETY : simple réglage, sans pointeur.
+    unsafe { SetThreadExecutionState(wanted) };
+}
+
+/// Renomme sans rien remplacer, et rend la main une fois le changement écrit sur le disque.
+pub fn rename_and_flush(from: &Path, to: &Path) -> std::io::Result<()> {
+    let (from, to) = (wide_long(from), wide_long(to));
+    let (from, to) = (PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()));
+    // SAFETY : les deux chemins finissent par un zéro et vivent pendant l'appel.
+    unsafe { MoveFileExW(from, to, MOVEFILE_WRITE_THROUGH) }.map_err(Into::into)
+}
+
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+/// Emplacement réel d'un élément ouvert, tous liens résolus.
+fn final_path(file: &File) -> Option<PathBuf> {
+    let mut path = vec![0u16; 1024];
+    loop {
+        let flags = GETFINALPATHNAMEBYHANDLE_FLAGS(0);
+        // SAFETY : le handle est ouvert, et Windows connaît la taille du tampon.
+        let length =
+            unsafe { GetFinalPathNameByHandleW(HANDLE(file.as_raw_handle()), &mut path, flags) }
+                as usize;
+        if length == 0 {
+            return None;
+        }
+        if length < path.len() {
+            return Some(PathBuf::from(String::from_utf16(&path[..length]).ok()?));
+        }
+        path.resize(length + 1, 0);
+    }
+}
+
+/// Emplacement réel d'un dossier.
+pub fn folder_path(folder: &Path) -> Option<PathBuf> {
+    let mut options = File::options();
+    options.access_mode(0);
+    options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    final_path(&options.open(folder).ok()?)
+}
+
+/// Supprime un fichier ou un dossier vide, à condition qu'il soit vraiment dans `base` (donné
+/// par [`folder_path`]). La vérification et la suppression portent sur le même élément
+/// ouvert : un dossier remplacé entre-temps par un lien ne change donc rien.
+pub fn delete_inside(path: &Path, base: &Path) -> bool {
+    let mut options = File::options();
+    options.access_mode(DELETE.0);
+    options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    let Ok(file) = options.open(path) else {
+        return false;
+    };
+    if !final_path(&file).is_some_and(|real| real != base && real.starts_with(base)) {
+        return false;
+    }
+    let order = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY : le handle est ouvert, `order` vit pendant l'appel et sa taille est exacte.
+    unsafe {
+        SetFileInformationByHandle(
+            HANDLE(file.as_raw_handle()),
+            FileDispositionInfo,
+            (&raw const order).cast(),
+            size_of_val(&order) as u32,
+        )
+    }
+    .is_ok()
 }
 
 fn known_folder(id: &GUID) -> Option<PathBuf> {
@@ -705,7 +812,7 @@ pub fn process_details(pid: u32) -> Option<ProcessDetails> {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let text = PWSTR(path.as_mut_ptr());
         let read = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, text, &mut length);
-        // Un programme fermé garde son numéro tant que quelqu'un s'y intéresse.
+        // Windows garde le numéro d'un programme fermé tant qu'un autre programme le surveille.
         let started = start_time(handle);
         let _ = CloseHandle(handle);
         read.ok()?;
@@ -993,14 +1100,13 @@ pub fn create_test_task(name: &str, program: &str) {
     });
 }
 
-/// Windows est-il en français ?
-pub fn windows_speaks_french() -> bool {
-    const FRENCH: u16 = 0x0c;
+/// Numéro de la langue de Windows, sans le pays.
+pub fn windows_language() -> u16 {
     // SAFETY : fonction sans paramètre. Les 10 premiers bits donnent la langue.
-    unsafe { GetUserDefaultUILanguage() & 0x3ff == FRENCH }
+    unsafe { GetUserDefaultUILanguage() & 0x3ff }
 }
 
-/// Programme lancé par nos soins.
+/// Programme lancé par Balai.
 pub struct Launched(HANDLE);
 
 impl Launched {
