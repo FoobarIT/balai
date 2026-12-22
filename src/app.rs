@@ -6,6 +6,7 @@ use crate::ui::{self, color, icon, semibold};
 use crate::views::Page;
 use crate::views::blocked::BlockedView;
 use crate::views::clean::CleanView;
+use crate::views::devices::DevicesView;
 use crate::views::disk::{self, DiskView};
 use crate::views::drives::DrivesView;
 use crate::views::duplicates::DuplicatesView;
@@ -51,6 +52,7 @@ pub struct App {
     blocked: BlockedView,
     moving: MovingView,
     startup: StartupView,
+    devices: DevicesView,
     uninstall: UninstallView,
     leftovers: LeftoversView,
 }
@@ -77,6 +79,7 @@ impl App {
             blocked: BlockedView::default(),
             moving: MovingView::default(),
             startup: StartupView::default(),
+            devices: DevicesView::default(),
             uninstall: UninstallView::default(),
             leftovers: LeftoversView::default(),
         };
@@ -129,6 +132,13 @@ impl App {
         }
     }
 
+    /// Ouvre la page demandée avant de passer en administrateur.
+    pub fn open_named(&mut self, ctx: &Context, page: &str) {
+        if page == winapi::DEVICES_PAGE {
+            self.open(ctx, Page::Devices);
+        }
+    }
+
     /// Aide à supprimer ces éléments, sur la page dédiée.
     pub fn unblock(&mut self, ctx: &Context, targets: Vec<PathBuf>) {
         self.blocked.open(ctx, targets);
@@ -151,6 +161,7 @@ impl App {
             Page::Clean if !self.clean.is_measured() => self.clean.measure(ctx),
             Page::Drives if !self.drives.is_checked() => self.drives.check(ctx),
             Page::Uninstall if !self.uninstall.is_listed() => self.uninstall.refresh(ctx),
+            Page::Devices if !self.devices.is_listed() => self.devices.refresh(ctx),
             Page::Leftovers if !self.leftovers.is_searched() => self.leftovers.search(ctx),
             _ => {}
         }
@@ -208,6 +219,7 @@ impl App {
                     tr!("Outils"),
                     &[
                         (Page::Drives, icon::DRIVE, tr!("Santé des disques")),
+                        (Page::Devices, icon::DEVICES, tr!("Pilotes")),
                         (Page::Blocked, icon::LOCKED, tr!("Forcer une suppression")),
                     ],
                 ),
@@ -401,6 +413,7 @@ impl App {
         self.moving.poll();
         self.leftovers.poll(&ctx);
         self.uninstall.poll(&ctx);
+        self.devices.poll(&ctx);
         self.updates.poll();
         if self.duplicates_waiting && !self.disk.busy() {
             self.duplicates_waiting = false;
@@ -412,7 +425,8 @@ impl App {
             || self.blocked.is_changing()
             || self.moving.is_changing()
             || self.leftovers.is_changing()
-            || self.uninstall.is_changing();
+            || self.uninstall.is_changing()
+            || self.devices.is_changing();
         if working != self.working {
             winapi::keep_awake(working);
         }
@@ -464,6 +478,7 @@ impl App {
                 Page::Blocked => self.blocked.ui(ui),
                 Page::Moving => self.moving.ui(ui),
                 Page::Startup => self.startup.ui(ui),
+                Page::Devices => self.devices.ui(ui),
                 Page::Uninstall => {
                     self.uninstall_tabs(ui);
                     self.uninstall.ui(ui);
@@ -1008,6 +1023,196 @@ mod tests {
         capture(&mut harness, "demarrage");
     }
 
+    fn sample_devices() -> Vec<crate::engine::devices::Device> {
+        use crate::engine::devices::{Device, Group, Kind, Lock, Show, State};
+        let mut off = Device::example(
+            "Virtual Audio Cable",
+            "Contoso Audio",
+            Group::Software,
+            Kind::Sound,
+            None,
+        );
+        off.enabled = false;
+        off.by_balai = true;
+        off.state = State::Disabled;
+        let mut broken = Device::example(
+            "Game Controller",
+            "Microsoft",
+            Group::Problem,
+            Kind::Other,
+            None,
+        );
+        broken.state = State::Problem(43);
+        let mut printer = Device::example(
+            "Photo Printer",
+            "Litware",
+            Group::Absent,
+            Kind::Printer,
+            Some(Lock::Absent),
+        );
+        printer.state = State::Unplugged;
+        let mut hidden = Device::example(
+            "Old USB Drive",
+            "Microsoft",
+            Group::Absent,
+            Kind::Other,
+            Some(Lock::Absent),
+        );
+        hidden.state = State::Unplugged;
+        hidden.show = Show::Hidden;
+        vec![
+            broken,
+            off,
+            Device::example(
+                "Contoso VPN Adapter",
+                "Contoso",
+                Group::Software,
+                Kind::Network,
+                None,
+            ),
+            Device::example("HD Webcam", "Fabrikam", Group::Hardware, Kind::Camera, None),
+            Device::example(
+                "Fabrikam Graphics",
+                "Fabrikam",
+                Group::Hardware,
+                Kind::Other,
+                Some(Lock::Essential),
+            ),
+            printer,
+            hidden,
+        ]
+    }
+
+    #[test]
+    fn devices_page_explains_what_can_be_changed() {
+        let mut harness = open_app();
+        harness.state_mut().devices.set_devices(sample_devices());
+        click(&mut harness, "Pilotes");
+        for label in [
+            "Ajoutés par des logiciels",
+            "Matériel",
+            "Débranchés en ce moment",
+            "Désactivé par Balai",
+        ] {
+            assert!(is_shown(&harness, label), "{label}");
+        }
+        assert!(is_shown(
+            &harness,
+            "Votre PC en a besoin : à laisser en marche."
+        ));
+        assert!(is_shown(
+            &harness,
+            "Débranché : branchez-le pour le régler."
+        ));
+        assert!(is_shown(&harness, "Problème signalé par Windows"));
+        assert!(is_shown(
+            &harness,
+            "Windows l'a arrêté après un problème signalé par l'appareil. (code 43)"
+        ));
+        assert!(is_shown(
+            &harness,
+            "Pilote 1.4.2, du 14/11/2023 · installé le 24/12/2024"
+        ));
+        capture(&mut harness, "pilotes");
+
+        // Les appareils cachés n'apparaissent qu'avec leur case, même pendant une recherche.
+        harness.state_mut().devices.set_search("usb");
+        harness.run_steps(3);
+        assert!(!is_shown(&harness, "Old USB Drive"));
+        harness.state_mut().devices.set_hidden(true);
+        harness.run_steps(3);
+        assert!(is_shown(&harness, "Old USB Drive"));
+        harness.state_mut().devices.set_hidden(false);
+        harness.state_mut().devices.set_search("");
+        harness.run_steps(3);
+
+        // Rien ne s'arrête sans confirmation.
+        harness.state_mut().devices.set_admin(true);
+        harness.state_mut().devices.set_search("webcam");
+        harness.run_steps(3);
+        click(&mut harness, "HD Webcam");
+        assert!(is_shown(&harness, "Désactiver HD Webcam ?"));
+        assert!(is_shown(
+            &harness,
+            "Plus aucune appli ne pourra se servir de cette caméra. Vous pourrez le réactiver ici à tout moment."
+        ));
+        capture(&mut harness, "pilotes-confirmation");
+        click(&mut harness, "Annuler");
+        assert!(!is_shown(&harness, "Désactiver HD Webcam ?"));
+        assert!(
+            !harness.state().devices.is_busy(),
+            "aucun changement demandé à Windows"
+        );
+        harness.state_mut().devices.set_search("");
+        harness.run_steps(3);
+        assert!(is_shown(&harness, "Tout réactiver"));
+
+        // La recherche porte sur le nom, le fabricant et le type.
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .click();
+        harness.run_steps(2);
+        harness
+            .get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("fabrikam");
+        harness.run_steps(3);
+        assert!(is_shown(&harness, "HD Webcam") && is_shown(&harness, "Fabrikam Graphics"));
+        assert!(!is_shown(&harness, "Virtual Audio Cable"));
+        assert!(
+            !is_shown(&harness, "Ajoutés par des logiciels"),
+            "partie vide masquée"
+        );
+        capture(&mut harness, "pilotes-recherche");
+        harness.state_mut().devices.set_search("son");
+        harness.run_steps(3);
+        assert!(is_shown(&harness, "Virtual Audio Cable") && !is_shown(&harness, "HD Webcam"));
+        harness.state_mut().devices.set_search("zzz");
+        harness.run_steps(3);
+        assert!(is_shown(
+            &harness,
+            "Aucun appareil ne correspond à « zzz »."
+        ));
+    }
+
+    /// Lit les appareils de ce PC, sans en changer aucun.
+    #[test]
+    fn devices_page_lists_this_pc() {
+        let mut harness = open_app();
+        click(&mut harness, "Pilotes");
+        wait_until(&mut harness, "appareils", |h| {
+            h.state().devices.is_listed() && !h.state().devices.is_busy()
+        });
+        capture(&mut harness, "pilotes-pc");
+        click(
+            &mut harness,
+            "Montrer aussi les pilotes fournis par Windows",
+        );
+        harness.run_steps(2);
+        wait_until(&mut harness, "appareils", |h| !h.state().devices.is_busy());
+        assert!(is_shown(
+            &harness,
+            "Votre PC en a besoin : à laisser en marche."
+        ));
+        capture(&mut harness, "pilotes-pc-tout");
+
+        // Les contrôleurs USB ont un pilote de Microsoft : la recherche les trouve quand même.
+        click(
+            &mut harness,
+            "Montrer aussi les pilotes fournis par Windows",
+        );
+        harness.state_mut().devices.set_search("usb");
+        harness.run_steps(3);
+        assert!(is_shown(
+            &harness,
+            "Votre PC en a besoin : à laisser en marche."
+        ));
+        capture(&mut harness, "pilotes-pc-usb");
+        harness.state_mut().devices.set_search("");
+        harness.state_mut().devices.set_hidden(true);
+        harness.run_steps(3);
+        capture(&mut harness, "pilotes-pc-caches");
+    }
+
     /// Lit la liste de ce PC, sans rien désinstaller.
     #[test]
     #[ignore]
@@ -1356,6 +1561,7 @@ mod tests {
         let ctx = harness.ctx.clone();
         let list = ["Pixel Studio", "Harbor Mail", "Tiny Racer"].map(Software::example);
         harness.state_mut().uninstall.set_software(list.into());
+        harness.state_mut().devices.set_devices(sample_devices());
         harness.state_mut().duplicates.set_root(dir.0.clone());
         harness.state_mut().duplicates.search(&ctx);
         wait_until(&mut harness, "doublons", |h| !h.state().duplicates.busy());
@@ -1376,6 +1582,7 @@ mod tests {
                 ("Déplacer un dossier", "deplacer"),
                 ("Désinstaller", "desinstaller"),
                 ("Forcer une suppression", "forcer"),
+                ("Pilotes", "pilotes"),
                 ("Options", "options"),
             ] {
                 let label = crate::lang::text(page);

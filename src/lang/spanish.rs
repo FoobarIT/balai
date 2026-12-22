@@ -1412,6 +1412,191 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Désinstalleur perdu", "Desinstalador perdido"),
     ("Composant", "Componente"),
+    ("Pilotes", "Controladores"),
+    (
+        "Arrêtez un appareil dont vous ne vous servez pas, sans rien désinstaller.",
+        "Desactive un dispositivo que no utiliza, sin desinstalar nada.",
+    ),
+    (
+        "Un appareil désactivé ne se lance plus, même après un redémarrage. Vous pouvez le réactiver à tout moment.",
+        "Un dispositivo desactivado ya no se inicia, ni siquiera después de reiniciar. Puede volver a activarlo en cualquier momento.",
+    ),
+    (
+        "Pour désactiver un appareil, Windows demande les droits d'administrateur.",
+        "Para desactivar un dispositivo, Windows pide derechos de administrador.",
+    ),
+    (
+        "Montrer aussi les pilotes fournis par Windows",
+        "Mostrar también los controladores incluidos en Windows",
+    ),
+    ("Changement en cours…", "Cambiando…"),
+    ("Lecture des appareils…", "Leyendo los dispositivos…"),
+    (
+        "Aucun appareil à montrer.",
+        "No hay dispositivos que mostrar.",
+    ),
+    ("Tout réactiver", "Reactivar todo"),
+    (
+        "Remet en marche tout ce que Balai a désactivé",
+        "Vuelve a activar todo lo que Balai desactivó",
+    ),
+    ("{} est de nouveau en marche.", "{} vuelve a estar activo."),
+    (
+        "{} est désactivé. Vous pouvez le réactiver ici à tout moment.",
+        "{} está desactivado. Puede volver a activarlo aquí en cualquier momento.",
+    ),
+    (
+        "Le changement de {} se fera au prochain redémarrage du PC.",
+        "El cambio en {} se aplicará la próxima vez que reinicie el PC.",
+    ),
+    (
+        "Windows a refusé de changer {}.",
+        "Windows se negó a cambiar {}.",
+    ),
+    (
+        "Certains appareils n'ont pas pu être réactivés : ils sont peut-être débranchés.",
+        "Algunos dispositivos no se pudieron reactivar: quizá estén desconectados.",
+    ),
+    (
+        "Certains changements se feront au prochain redémarrage du PC.",
+        "Algunos cambios se aplicarán la próxima vez que reinicie el PC.",
+    ),
+    (
+        "Tout ce que Balai avait désactivé est de nouveau en marche.",
+        "Todo lo que Balai había desactivado vuelve a estar activo.",
+    ),
+    (
+        "Vous pourrez le réactiver ici à tout moment.",
+        "Podrá volver a activarlo aquí en cualquier momento.",
+    ),
+    ("Désactiver {} ?", "¿Desactivar {}?"),
+    ("Désactiver", "Desactivar"),
+    ("Ajoutés par des logiciels", "Añadidos por programas"),
+    ("Matériel", "Hardware"),
+    ("Débranchés en ce moment", "Desconectados ahora"),
+    ("Son", "Sonido"),
+    ("Caméra", "Cámara"),
+    ("Bluetooth", "Bluetooth"),
+    ("Lecteur d'empreintes", "Lector de huellas"),
+    ("Carte réseau virtuelle", "Adaptador de red virtual"),
+    ("Réseau", "Red"),
+    ("Capteur", "Sensor"),
+    ("Téléphone ou appareil photo", "Teléfono o cámara"),
+    ("Imprimante", "Impresora"),
+    ("Appareil", "Dispositivo"),
+    (
+        "Le son ne passera plus par cet appareil.",
+        "El sonido ya no pasará por este dispositivo.",
+    ),
+    (
+        "Plus aucune appli ne pourra se servir de cette caméra.",
+        "Ninguna aplicación podrá usar esta cámara.",
+    ),
+    (
+        "Les claviers, souris et casques Bluetooth ne marcheront plus.",
+        "Los teclados, ratones y auriculares Bluetooth dejarán de funcionar.",
+    ),
+    (
+        "Il faudra vous connecter avec votre code ou votre mot de passe.",
+        "Tendrá que iniciar sesión con su PIN o su contraseña.",
+    ),
+    (
+        "Ce qui passe par cette carte réseau sera coupé, par exemple un VPN.",
+        "Se cortará todo lo que pase por este adaptador de red, por ejemplo una VPN.",
+    ),
+    (
+        "Ce qui se sert de cet appareil ne marchera plus.",
+        "Lo que use este dispositivo dejará de funcionar.",
+    ),
+    (
+        "Votre PC en a besoin : à laisser en marche.",
+        "Su PC lo necesita: déjelo activado.",
+    ),
+    (
+        "Windows ne permet pas d'arrêter cet appareil.",
+        "Windows no permite desactivar este dispositivo.",
+    ),
+    (
+        "Débranché : branchez-le pour le régler.",
+        "Desconectado: conéctelo para ajustarlo.",
+    ),
+    ("Désactivé par Balai", "Desactivado por Balai"),
+    ("En marche", "Activo"),
+    ("Rechercher un appareil", "Buscar un dispositivo"),
+    (
+        "Aucun appareil ne correspond à « {} ».",
+        "Ningún dispositivo coincide con «{}».",
+    ),
+    (
+        "Montrer les appareils cachés",
+        "Mostrar dispositivos ocultos",
+    ),
+    (
+        "Comme « Afficher les périphériques cachés » du Gestionnaire de périphériques",
+        "Como «Mostrar dispositivos ocultos» en el Administrador de dispositivos",
+    ),
+    (
+        "Problème signalé par Windows",
+        "Problema señalado por Windows",
+    ),
+    (
+        "Windows n'a pas trouvé de pilote pour cet appareil.",
+        "Windows no encontró ningún controlador para este dispositivo.",
+    ),
+    (
+        "Redémarrez le PC pour finir le changement.",
+        "Reinicie el PC para terminar el cambio.",
+    ),
+    (
+        "Le pilote doit être réinstallé.",
+        "Hay que reinstalar el controlador.",
+    ),
+    (
+        "Le pilote est absent ou abîmé.",
+        "El controlador falta o está dañado.",
+    ),
+    (
+        "L'appareil ne peut pas démarrer.",
+        "El dispositivo no puede iniciarse.",
+    ),
+    (
+        "Pas assez de ressources libres pour cet appareil.",
+        "No hay suficientes recursos libres para este dispositivo.",
+    ),
+    (
+        "Sa configuration dans le registre est abîmée.",
+        "Su configuración en el registro está dañada.",
+    ),
+    (
+        "Il ne fonctionne pas correctement.",
+        "No funciona correctamente.",
+    ),
+    (
+        "Windows l'a arrêté après un problème signalé par l'appareil.",
+        "Windows lo detuvo después de que el dispositivo señalara un problema.",
+    ),
+    (
+        "Son pilote a été bloqué, car il pose problème avec Windows.",
+        "Su controlador se bloqueó porque causa problemas con Windows.",
+    ),
+    (
+        "Windows ne peut pas vérifier la signature de son pilote.",
+        "Windows no puede comprobar la firma de su controlador.",
+    ),
+    (
+        "Windows signale un problème.",
+        "Windows señala un problema.",
+    ),
+    ("{} (code {})", "{} (código {})"),
+    ("Débranché", "Desconectado"),
+    ("Arrêté", "Detenido"),
+    ("Pilote manquant", "Falta el controlador"),
+    ("Redémarrage nécessaire", "Requiere reinicio"),
+    ("Problème", "Problema"),
+    ("Pilote {}, du {}", "Controlador {}, del {}"),
+    ("Pilote {}", "Controlador {}"),
+    ("{0}/{1}/{2}", "{0}/{1}/{2}"),
+    ("installé le {}", "instalado el {}"),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

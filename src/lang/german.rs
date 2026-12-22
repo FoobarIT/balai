@@ -1427,6 +1427,188 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Désinstalleur perdu", "Deinstallationsprogramm fehlt"),
     ("Composant", "Komponente"),
+    ("Pilotes", "Treiber"),
+    (
+        "Arrêtez un appareil dont vous ne vous servez pas, sans rien désinstaller.",
+        "Schalten Sie ein Gerät ab, das Sie nicht benutzen, ohne etwas zu deinstallieren.",
+    ),
+    (
+        "Un appareil désactivé ne se lance plus, même après un redémarrage. Vous pouvez le réactiver à tout moment.",
+        "Ein deaktiviertes Gerät startet nicht mehr, auch nicht nach einem Neustart. Sie können es jederzeit wieder aktivieren.",
+    ),
+    (
+        "Pour désactiver un appareil, Windows demande les droits d'administrateur.",
+        "Um ein Gerät zu deaktivieren, verlangt Windows Administratorrechte.",
+    ),
+    (
+        "Montrer aussi les pilotes fournis par Windows",
+        "Auch Treiber anzeigen, die mit Windows geliefert werden",
+    ),
+    ("Changement en cours…", "Wird geändert…"),
+    ("Lecture des appareils…", "Geräte werden gelesen…"),
+    ("Aucun appareil à montrer.", "Keine Geräte anzuzeigen."),
+    ("Tout réactiver", "Alle wieder aktivieren"),
+    (
+        "Remet en marche tout ce que Balai a désactivé",
+        "Aktiviert alles wieder, was Balai deaktiviert hat",
+    ),
+    ("{} est de nouveau en marche.", "{} ist wieder aktiv."),
+    (
+        "{} est désactivé. Vous pouvez le réactiver ici à tout moment.",
+        "{} ist deaktiviert. Sie können es hier jederzeit wieder aktivieren.",
+    ),
+    (
+        "Le changement de {} se fera au prochain redémarrage du PC.",
+        "Die Änderung an {} wird beim nächsten Neustart des PCs wirksam.",
+    ),
+    (
+        "Windows a refusé de changer {}.",
+        "Windows hat die Änderung an {} verweigert.",
+    ),
+    (
+        "Certains appareils n'ont pas pu être réactivés : ils sont peut-être débranchés.",
+        "Einige Geräte konnten nicht wieder aktiviert werden: Vielleicht sind sie nicht angeschlossen.",
+    ),
+    (
+        "Certains changements se feront au prochain redémarrage du PC.",
+        "Einige Änderungen werden beim nächsten Neustart des PCs wirksam.",
+    ),
+    (
+        "Tout ce que Balai avait désactivé est de nouveau en marche.",
+        "Alles, was Balai deaktiviert hatte, ist wieder aktiv.",
+    ),
+    (
+        "Vous pourrez le réactiver ici à tout moment.",
+        "Sie können es hier jederzeit wieder aktivieren.",
+    ),
+    ("Désactiver {} ?", "{} deaktivieren?"),
+    ("Désactiver", "Deaktivieren"),
+    ("Ajoutés par des logiciels", "Von Programmen hinzugefügt"),
+    ("Matériel", "Hardware"),
+    ("Débranchés en ce moment", "Derzeit nicht angeschlossen"),
+    ("Son", "Audio"),
+    ("Caméra", "Kamera"),
+    ("Bluetooth", "Bluetooth"),
+    ("Lecteur d'empreintes", "Fingerabdruckleser"),
+    ("Carte réseau virtuelle", "Virtueller Netzwerkadapter"),
+    ("Réseau", "Netzwerk"),
+    ("Capteur", "Sensor"),
+    ("Téléphone ou appareil photo", "Telefon oder Kamera"),
+    ("Imprimante", "Drucker"),
+    ("Appareil", "Gerät"),
+    (
+        "Le son ne passera plus par cet appareil.",
+        "Über dieses Gerät wird kein Ton mehr laufen.",
+    ),
+    (
+        "Plus aucune appli ne pourra se servir de cette caméra.",
+        "Keine App kann diese Kamera mehr verwenden.",
+    ),
+    (
+        "Les claviers, souris et casques Bluetooth ne marcheront plus.",
+        "Bluetooth-Tastaturen, -Mäuse und -Headsets funktionieren dann nicht mehr.",
+    ),
+    (
+        "Il faudra vous connecter avec votre code ou votre mot de passe.",
+        "Sie müssen sich dann mit Ihrer PIN oder Ihrem Kennwort anmelden.",
+    ),
+    (
+        "Ce qui passe par cette carte réseau sera coupé, par exemple un VPN.",
+        "Alles, was über diesen Netzwerkadapter läuft, wird getrennt, zum Beispiel ein VPN.",
+    ),
+    (
+        "Ce qui se sert de cet appareil ne marchera plus.",
+        "Alles, was dieses Gerät nutzt, funktioniert dann nicht mehr.",
+    ),
+    (
+        "Votre PC en a besoin : à laisser en marche.",
+        "Ihr PC braucht es: aktiviert lassen.",
+    ),
+    (
+        "Windows ne permet pas d'arrêter cet appareil.",
+        "Windows erlaubt nicht, dieses Gerät abzuschalten.",
+    ),
+    (
+        "Débranché : branchez-le pour le régler.",
+        "Nicht angeschlossen: Schließen Sie es an, um es einzustellen.",
+    ),
+    ("Désactivé par Balai", "Von Balai deaktiviert"),
+    ("En marche", "Aktiv"),
+    ("Rechercher un appareil", "Gerät suchen"),
+    (
+        "Aucun appareil ne correspond à « {} ».",
+        "Kein Gerät passt zu „{}“.",
+    ),
+    (
+        "Montrer les appareils cachés",
+        "Ausgeblendete Geräte anzeigen",
+    ),
+    (
+        "Comme « Afficher les périphériques cachés » du Gestionnaire de périphériques",
+        "Wie „Ausgeblendete Geräte anzeigen“ im Geräte-Manager",
+    ),
+    (
+        "Problème signalé par Windows",
+        "Von Windows gemeldetes Problem",
+    ),
+    (
+        "Windows n'a pas trouvé de pilote pour cet appareil.",
+        "Windows hat keinen Treiber für dieses Gerät gefunden.",
+    ),
+    (
+        "Redémarrez le PC pour finir le changement.",
+        "Starten Sie den PC neu, um die Änderung abzuschließen.",
+    ),
+    (
+        "Le pilote doit être réinstallé.",
+        "Der Treiber muss neu installiert werden.",
+    ),
+    (
+        "Le pilote est absent ou abîmé.",
+        "Der Treiber fehlt oder ist beschädigt.",
+    ),
+    (
+        "L'appareil ne peut pas démarrer.",
+        "Das Gerät kann nicht starten.",
+    ),
+    (
+        "Pas assez de ressources libres pour cet appareil.",
+        "Nicht genügend freie Ressourcen für dieses Gerät.",
+    ),
+    (
+        "Sa configuration dans le registre est abîmée.",
+        "Seine Einstellungen in der Registrierung sind beschädigt.",
+    ),
+    (
+        "Il ne fonctionne pas correctement.",
+        "Es funktioniert nicht richtig.",
+    ),
+    (
+        "Windows l'a arrêté après un problème signalé par l'appareil.",
+        "Windows hat es angehalten, nachdem das Gerät ein Problem gemeldet hat.",
+    ),
+    (
+        "Son pilote a été bloqué, car il pose problème avec Windows.",
+        "Sein Treiber wurde blockiert, weil er Probleme mit Windows verursacht.",
+    ),
+    (
+        "Windows ne peut pas vérifier la signature de son pilote.",
+        "Windows kann die Signatur seines Treibers nicht überprüfen.",
+    ),
+    (
+        "Windows signale un problème.",
+        "Windows meldet ein Problem.",
+    ),
+    ("{} (code {})", "{} (Code {})"),
+    ("Débranché", "Nicht angeschlossen"),
+    ("Arrêté", "Angehalten"),
+    ("Pilote manquant", "Treiber fehlt"),
+    ("Redémarrage nécessaire", "Neustart erforderlich"),
+    ("Problème", "Problem"),
+    ("Pilote {}, du {}", "Treiber {} vom {}"),
+    ("Pilote {}", "Treiber {}"),
+    ("{0}/{1}/{2}", "{0}.{1}.{2}"),
+    ("installé le {}", "installiert am {}"),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

@@ -44,6 +44,38 @@ pub fn count_of(n: u64, noun: &str) -> String {
     lang::counted(n, &format_count(n), noun)
 }
 
+/// Date d'un jour, dans l'ordre habituel de la langue. `time` est en secondes depuis 1970.
+pub fn format_date(time: u64) -> String {
+    let (year, month, day) = civil_date(time / 86_400);
+    tr!(
+        "{0}/{1}/{2}",
+        format!("{day:02}"),
+        format!("{month:02}"),
+        year
+    )
+}
+
+/// Année, mois et jour, à partir du nombre de jours depuis le 1er janvier 1970.
+fn civil_date(days: u64) -> (u64, u64, u64) {
+    // Le calendrier est compté en cycles de 400 ans commençant le 1er mars de l'an 0, pour
+    // que le jour ajouté des années bissextiles tombe en fin d'année.
+    let shifted = days + 719_468;
+    let era = shifted / 146_097;
+    let day_of_era = shifted % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let month = if month_from_march < 10 {
+        month_from_march + 3
+    } else {
+        month_from_march - 9
+    };
+    let year = era * 400 + year_of_era + u64::from(month <= 2);
+    (year, month, day)
+}
+
 pub fn format_age(time: SystemTime) -> String {
     let days = SystemTime::now()
         .duration_since(time)
@@ -423,6 +455,15 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_follow_the_calendar() {
+        assert_eq!(civil_date(0), (1970, 1, 1));
+        assert_eq!(civil_date(1_700_000_000 / 86_400), (2023, 11, 14));
+        // 29 février d'une année bissextile, et lendemain du 31 décembre.
+        assert_eq!(civil_date(19_782), (2024, 2, 29));
+        assert_eq!(civil_date(20_089), (2025, 1, 1));
+    }
 
     #[test]
     fn sizes_are_readable() {

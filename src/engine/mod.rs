@@ -6,6 +6,7 @@ pub mod cleaner;
 pub mod collections;
 pub mod context_menu;
 pub mod deep;
+pub mod devices;
 pub mod drives;
 pub mod duplicates;
 pub mod history;

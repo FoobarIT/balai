@@ -1,6 +1,6 @@
 [package]
 name = "balai"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 description = "Free up space and properly uninstall software on Windows"
 repository = "https://github.com/FoobarIT/balai"
@@ -20,6 +20,8 @@ windows = { version = "0.62", features = [
     "Foundation",
     "Management_Deployment",
     "Wdk_Storage_FileSystem",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Dwm",

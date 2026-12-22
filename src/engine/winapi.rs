@@ -11,8 +11,26 @@ use std::path::{Path, PathBuf};
 use windows::Wdk::Storage::FileSystem::{
     FileProcessIdsUsingFileInformation, NtQueryInformationFile,
 };
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    CM_PROB_DISABLED, CONFIGFLAG_DISABLED, DI_NEEDREBOOT, DI_NEEDRESTART, DICS_DISABLE,
+    DICS_ENABLE, DICS_FLAG_CONFIGSPECIFIC, DICS_FLAG_GLOBAL, DIF_PROPERTYCHANGE, DIGCF_ALLCLASSES,
+    DN_DISABLEABLE, DN_HAS_PROBLEM, DN_NEED_RESTART, DN_NO_SHOW_IN_DM, DN_ROOT_ENUMERATED,
+    DN_STARTED, HDEVINFO, SP_CLASSINSTALL_HEADER, SP_DEVINFO_DATA, SP_DEVINSTALL_PARAMS_W,
+    SP_PROPCHANGE_PARAMS, SetupDiCallClassInstaller, SetupDiCreateDeviceInfoList,
+    SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDescriptionW,
+    SetupDiGetClassDevsW, SetupDiGetDeviceInstallParamsW, SetupDiGetDevicePropertyW,
+    SetupDiOpenDeviceInfoW, SetupDiSetClassInstallParamsW,
+};
+use windows::Win32::Devices::Properties::{
+    DEVPKEY_Device_Class, DEVPKEY_Device_ConfigFlags, DEVPKEY_Device_DevNodeStatus,
+    DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverProvider,
+    DEVPKEY_Device_DriverVersion, DEVPKEY_Device_FriendlyName, DEVPKEY_Device_InstallDate,
+    DEVPKEY_Device_InstanceId, DEVPKEY_Device_IsPresent, DEVPKEY_Device_Manufacturer,
+    DEVPKEY_Device_ProblemCode, DEVPROP_TYPE_BOOLEAN, DEVPROP_TYPE_FILETIME, DEVPROP_TYPE_STRING,
+    DEVPROP_TYPE_UINT32, DEVPROPTYPE,
+};
 use windows::Win32::Foundation::{
-    CloseHandle, FILETIME, HANDLE, HWND, LPARAM, WAIT_TIMEOUT, WPARAM,
+    CloseHandle, DEVPROPKEY, FILETIME, HANDLE, HWND, LPARAM, WAIT_TIMEOUT, WPARAM,
 };
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::{
@@ -97,6 +115,10 @@ pub const UNBLOCK_OPTION: &str = "--debloquer";
 
 /// Option de lancement : analyser un disque, en administrateur.
 pub const SCAN_OPTION: &str = "--analyser";
+
+/// Option de lancement : ouvrir directement une page, en administrateur.
+pub const OPEN_OPTION: &str = "--ouvrir";
+pub const DEVICES_PAGE: &str = "pilotes";
 
 /// Pages où montrer cette analyse.
 pub const MAP_PAGE: &str = "carte";
@@ -612,6 +634,258 @@ pub fn keep_awake(working: bool) {
     };
     // SAFETY : simple réglage, sans pointeur.
     unsafe { SetThreadExecutionState(wanted) };
+}
+
+/// Un appareil connu de Windows, comme le Gestionnaire de périphériques le montre.
+pub struct DeviceInfo {
+    /// Identifiant d'instance, stable d'un démarrage à l'autre.
+    pub id: String,
+    pub name: String,
+    /// Nom technique de sa catégorie : « MEDIA », « Net », « Camera »…
+    pub class: String,
+    /// Nom de sa catégorie dans le Gestionnaire de périphériques, dans la langue de Windows.
+    pub category: String,
+    /// Auteur du pilote, et fabricant de l'appareil.
+    pub provider: String,
+    pub manufacturer: String,
+    /// Branché en ce moment.
+    pub present: bool,
+    pub disabled: bool,
+    /// Windows accepte de l'arrêter.
+    pub disableable: bool,
+    /// Masqué aussi dans le Gestionnaire de périphériques.
+    pub hidden: bool,
+    /// Créé par un logiciel, sans matériel derrière.
+    pub software: bool,
+    /// Lancé, et attend un redémarrage du PC pour finir un changement.
+    pub started: bool,
+    pub restart: bool,
+    /// Code d'erreur du Gestionnaire de périphériques, 0 sans problème.
+    pub problem: u32,
+    pub driver_version: String,
+    /// Date du pilote, en secondes depuis 1970.
+    pub driver_date: Option<u64>,
+    /// Installation de ce pilote sur ce PC, en secondes depuis 1970.
+    pub installed: Option<u64>,
+}
+
+/// Ferme la liste d'appareils à la fin.
+struct DeviceSet(HDEVINFO);
+
+impl Drop for DeviceSet {
+    fn drop(&mut self) {
+        // SAFETY : la liste vient de SetupAPI et n'est plus utilisée après.
+        let _ = unsafe { SetupDiDestroyDeviceInfoList(self.0) };
+    }
+}
+
+fn device_property(
+    set: &DeviceSet,
+    data: &SP_DEVINFO_DATA,
+    key: &DEVPROPKEY,
+) -> Option<(DEVPROPTYPE, Vec<u8>)> {
+    let (mut kind, mut size) = (DEVPROPTYPE::default(), 0u32);
+    // SAFETY : premier appel sans tampon, pour connaître la taille.
+    let _ =
+        unsafe { SetupDiGetDevicePropertyW(set.0, data, key, &mut kind, None, Some(&mut size), 0) };
+    if size == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u8; size as usize];
+    // SAFETY : le tampon a la taille demandée par Windows.
+    unsafe { SetupDiGetDevicePropertyW(set.0, data, key, &mut kind, Some(&mut buffer), None, 0) }
+        .ok()?;
+    Some((kind, buffer))
+}
+
+fn device_text(set: &DeviceSet, data: &SP_DEVINFO_DATA, key: &DEVPROPKEY) -> String {
+    match device_property(set, data, key) {
+        Some((DEVPROP_TYPE_STRING, bytes)) => {
+            let units: Vec<u16> = bytes
+                .as_chunks()
+                .0
+                .iter()
+                .map(|&b| u16::from_le_bytes(b))
+                .collect();
+            let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+            String::from_utf16_lossy(&units[..end]).trim().to_owned()
+        }
+        _ => String::new(),
+    }
+}
+
+fn device_number(set: &DeviceSet, data: &SP_DEVINFO_DATA, key: &DEVPROPKEY) -> Option<u32> {
+    match device_property(set, data, key)? {
+        (DEVPROP_TYPE_UINT32, bytes) if bytes.len() == 4 => {
+            Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        }
+        _ => None,
+    }
+}
+
+/// Date en secondes depuis 1970.
+fn device_date(set: &DeviceSet, data: &SP_DEVINFO_DATA, key: &DEVPROPKEY) -> Option<u64> {
+    const SECONDS_1601_TO_1970: u64 = 11_644_473_600;
+    match device_property(set, data, key)? {
+        (DEVPROP_TYPE_FILETIME, bytes) => {
+            let ticks = u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?);
+            (ticks / 10_000_000).checked_sub(SECONDS_1601_TO_1970)
+        }
+        _ => None,
+    }
+}
+
+fn device_flag(set: &DeviceSet, data: &SP_DEVINFO_DATA, key: &DEVPROPKEY) -> bool {
+    // DEVPROP_TRUE vaut -1, DEVPROP_FALSE vaut 0.
+    matches!(device_property(set, data, key), Some((DEVPROP_TYPE_BOOLEAN, b)) if b.first().is_some_and(|&v| v != 0))
+}
+
+/// Tous les appareils connus de Windows, débranchés compris. Ne change rien.
+pub fn devices() -> Vec<DeviceInfo> {
+    // SAFETY : sans catégorie ni fenêtre ; la liste est fermée par `DeviceSet`.
+    let Ok(set) = (unsafe { SetupDiGetClassDevsW(None, PCWSTR::null(), None, DIGCF_ALLCLASSES) })
+    else {
+        return Vec::new();
+    };
+    let set = DeviceSet(set);
+    let mut found = Vec::new();
+    // Une centaine d'appareils pour une vingtaine de catégories.
+    let mut categories: Vec<(GUID, String)> = Vec::new();
+    for index in 0.. {
+        let mut data = SP_DEVINFO_DATA {
+            cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        // SAFETY : `data` est préparé avec sa taille ; l'erreur marque la fin de la liste.
+        if unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut data) }.is_err() {
+            break;
+        }
+        let id = device_text(&set, &data, &DEVPKEY_Device_InstanceId);
+        if id.is_empty() {
+            continue;
+        }
+        let mut name = device_text(&set, &data, &DEVPKEY_Device_FriendlyName);
+        if name.is_empty() {
+            name = device_text(&set, &data, &DEVPKEY_Device_DeviceDesc);
+        }
+        let status = device_number(&set, &data, &DEVPKEY_Device_DevNodeStatus).unwrap_or(0);
+        let problem = device_number(&set, &data, &DEVPKEY_Device_ProblemCode).unwrap_or(0);
+        let config = device_number(&set, &data, &DEVPKEY_Device_ConfigFlags).unwrap_or(0);
+        let present = device_flag(&set, &data, &DEVPKEY_Device_IsPresent);
+        let upper = id.to_ascii_uppercase();
+        let category = match categories.iter().find(|(guid, _)| *guid == data.ClassGuid) {
+            Some((_, name)) => name.clone(),
+            None => {
+                let name = class_description(&data.ClassGuid);
+                categories.push((data.ClassGuid, name.clone()));
+                name
+            }
+        };
+        found.push(DeviceInfo {
+            name,
+            class: device_text(&set, &data, &DEVPKEY_Device_Class),
+            category,
+            provider: device_text(&set, &data, &DEVPKEY_Device_DriverProvider),
+            manufacturer: device_text(&set, &data, &DEVPKEY_Device_Manufacturer),
+            disabled: config & CONFIGFLAG_DISABLED.0 != 0
+                || (present && status & DN_HAS_PROBLEM.0 != 0 && problem == CM_PROB_DISABLED.0),
+            disableable: present && status & DN_DISABLEABLE.0 != 0,
+            hidden: status & DN_NO_SHOW_IN_DM.0 != 0,
+            started: status & DN_STARTED.0 != 0,
+            restart: status & DN_NEED_RESTART.0 != 0,
+            problem: if present && status & DN_HAS_PROBLEM.0 != 0 {
+                problem
+            } else {
+                0
+            },
+            driver_version: device_text(&set, &data, &DEVPKEY_Device_DriverVersion),
+            driver_date: device_date(&set, &data, &DEVPKEY_Device_DriverDate),
+            installed: device_date(&set, &data, &DEVPKEY_Device_InstallDate),
+            software: status & DN_ROOT_ENUMERATED.0 != 0
+                || upper.starts_with(r"ROOT\")
+                || upper.starts_with(r"SWD\"),
+            present,
+            id,
+        });
+    }
+    found
+}
+
+fn class_description(guid: &GUID) -> String {
+    let mut buffer = [0u16; 256];
+    // SAFETY : le tampon a sa taille, et Windows le termine par un zéro.
+    if unsafe { SetupDiGetClassDescriptionW(guid, &mut buffer, None) }.is_err() {
+        return String::new();
+    }
+    let end = buffer.iter().position(|&u| u == 0).unwrap_or(buffer.len());
+    // Certaines finissent par « : » dans la langue de Windows.
+    let name = String::from_utf16_lossy(&buffer[..end]);
+    name.trim()
+        .trim_end_matches([':', ' ', '\u{a0}', '\u{202f}'])
+        .to_owned()
+}
+
+/// Résultat d'un changement accepté par Windows.
+#[derive(Debug, PartialEq)]
+pub enum DeviceChange {
+    Done,
+    /// Pris en compte au prochain redémarrage.
+    AfterRestart,
+}
+
+/// Arrête ou remet en marche un appareil, comme le Gestionnaire de périphériques. Le
+/// changement dure après un redémarrage. Il faut être administrateur.
+pub fn set_device_enabled(id: &str, enabled: bool) -> windows::core::Result<DeviceChange> {
+    // SAFETY : liste vide, fermée par `DeviceSet`.
+    let set = DeviceSet(unsafe { SetupDiCreateDeviceInfoList(None, None) }?);
+    let mut data = SP_DEVINFO_DATA {
+        cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
+        ..Default::default()
+    };
+    // SAFETY : l'identifiant finit par un zéro et vit pendant l'appel.
+    unsafe { SetupDiOpenDeviceInfoW(set.0, &HSTRING::from(id), None, 0, Some(&mut data)) }?;
+    let change = |scope| {
+        let params = SP_PROPCHANGE_PARAMS {
+            ClassInstallHeader: SP_CLASSINSTALL_HEADER {
+                cbSize: size_of::<SP_CLASSINSTALL_HEADER>() as u32,
+                InstallFunction: DIF_PROPERTYCHANGE,
+            },
+            StateChange: if enabled { DICS_ENABLE } else { DICS_DISABLE },
+            Scope: scope,
+            HwProfile: 0,
+        };
+        let size = size_of::<SP_PROPCHANGE_PARAMS>() as u32;
+        // SAFETY : `params` commence par son en-tête et vit pendant les deux appels.
+        unsafe {
+            SetupDiSetClassInstallParamsW(
+                set.0,
+                Some(&data),
+                Some(&params.ClassInstallHeader),
+                size,
+            )?;
+            SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set.0, Some(&data))
+        }
+    };
+    // Comme l'outil de Microsoft : la remise en marche vaut pour tous les profils, puis
+    // pour celui en cours, qui peut l'avoir gardé à l'arrêt.
+    if enabled {
+        let global = change(DICS_FLAG_GLOBAL);
+        change(DICS_FLAG_CONFIGSPECIFIC).or(global)?;
+    } else {
+        change(DICS_FLAG_GLOBAL)?;
+    }
+    let mut install = SP_DEVINSTALL_PARAMS_W {
+        cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32,
+        ..Default::default()
+    };
+    // SAFETY : `install` est préparé avec sa taille.
+    let restart = unsafe { SetupDiGetDeviceInstallParamsW(set.0, Some(&data), &mut install) }
+        .is_ok_and(|()| install.Flags.0 & (DI_NEEDREBOOT.0 | DI_NEEDRESTART.0) != 0);
+    Ok(if restart {
+        DeviceChange::AfterRestart
+    } else {
+        DeviceChange::Done
+    })
 }
 
 /// Renomme sans rien remplacer, et rend la main une fois le changement écrit sur le disque.
@@ -1260,6 +1534,11 @@ pub fn restart_to_uninstall(id: &str) -> bool {
 /// Pareil, en reprenant la recherche de ce qui bloque cet endroit.
 pub fn restart_to_unblock(target: &Path) -> bool {
     restart_with(&unblock_options(target))
+}
+
+/// Pareil, en rouvrant cette page.
+pub fn restart_to_open(page: &str) -> bool {
+    restart_with(&format!("{OPEN_OPTION} {page}"))
 }
 
 /// Pareil, en analysant cet endroit ; un chemin vide désigne tous les disques.

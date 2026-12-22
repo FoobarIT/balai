@@ -46,6 +46,7 @@ fn main() -> eframe::Result {
                 match option.as_str() {
                     engine::winapi::UNINSTALL_OPTION => app.resume_uninstall(&cc.egui_ctx, value),
                     engine::winapi::UNBLOCK_OPTION => app.unblock(&cc.egui_ctx, vec![value.into()]),
+                    engine::winapi::OPEN_OPTION => app.open_named(&cc.egui_ctx, &value),
                     engine::winapi::SCAN_OPTION => {
                         let root = options.next().unwrap_or_default();
                         app.resume_scan(&cc.egui_ctx, root.into(), &value);

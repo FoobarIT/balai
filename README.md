@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.7.0-8298ff" alt="Version 0.7.0">
+  <img src="https://img.shields.io/badge/version-0.8.0-8298ff" alt="Version 0.8.0">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-3742aa" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/languages-9-763ea6" alt="9 languages">
 </p>
@@ -40,6 +40,7 @@ It runs entirely on your PC. It goes online only to ask GitHub for the latest ve
 | **Uninstall** | Runs the software's own uninstaller, then looks for what it left behind. Can also remove software whose uninstaller is missing or broken. Microsoft Store apps are included. |
 | **Leftover apps** | Finds software that is gone but still listed by Windows. This is a tab of the Uninstall page. |
 | **Startup apps** | Chooses which apps open with Windows. Reversible at any time. |
+| **Drivers** | Lists your devices with the state Windows reports for each one, including its error code, and the version, date and install date of its driver. Devices with a problem come first, and hidden devices can be shown as in Device Manager. You can turn off a device you do not use, such as a virtual sound card, a VPN adapter or a webcam, as you would in Device Manager. Nothing is uninstalled, and a single click turns it back on. Turning devices off needs administrator rights. |
 
 The interface has dark and light themes and adjustable text size. It is available in English, French, German, Spanish, Italian, Arabic, Simplified Chinese, Japanese and Korean, and follows the language of Windows unless you choose another one.
 
@@ -61,7 +62,7 @@ Balai requires 64-bit Windows 10 or 11. Two downloads are available on the [rele
 The program is not code-signed, so Windows SmartScreen may show a warning the first time. You can check your download against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Balai-Setup-0.7.0.exe
+Get-FileHash .\Balai-Setup-0.8.0.exe
 ```
 
 ## Safety
@@ -73,7 +74,7 @@ Get-FileHash .\Balai-Setup-0.7.0.exe
 - If you close Balai while it is moving or deleting something, it offers to finish first. It also keeps the PC awake during long tasks.
 - Registry entries are saved as `.reg` files in `%LOCALAPPDATA%\Balai\Sauvegardes` before they are removed. Double-click one to restore it. Scheduled tasks are saved as `.xml` files.
 - Symbolic links and junctions are never followed, and online-only OneDrive files are not downloaded.
-- Drivers are reported but never removed.
+- Drivers are reported but never removed. The Drivers page only turns devices off and on: it never changes how a driver starts with Windows, and never offers the disks, keyboard, mouse, display, USB controllers or physical network adapters. Balai remembers what it turned off, and "Turn all back on" restores it.
 - Force delete asks programs to close before stopping any of them, never stops a part of Windows, and refuses to delete Windows itself, a whole drive or your main folders.
 
 There is no general registry cleaner and no "PC booster": the gain is negligible and the risk is real.
@@ -102,6 +103,7 @@ Software installed for every account requires administrator rights: Balai restar
 - Force delete cannot release a file that Windows itself has loaded. Restart the PC, then try again.
 - On Windows 11, the right-click entry is under "Show more options".
 - Quick scan is new and has had little testing. It only reads the drive, and falls back to the usual scan if anything looks wrong. A file changed in the last few seconds may be missed.
+- The Drivers page is new and has had little testing. A device that is unplugged cannot be changed until it is plugged in again, and some changes only take effect after a restart.
 - In Arabic, text reads from right to left, but the pages themselves are still laid out from left to right.
 - Network and USB drives are not included in the overall scan.
 - Folder sizes are the sums of file sizes. `C:\Windows` is overestimated, because it shares files through hard links.

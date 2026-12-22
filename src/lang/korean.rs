@@ -1343,6 +1343,182 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Désinstalleur perdu", "제거 프로그램 없음"),
     ("Composant", "구성 요소"),
+    ("Pilotes", "드라이버"),
+    (
+        "Arrêtez un appareil dont vous ne vous servez pas, sans rien désinstaller.",
+        "사용하지 않는 장치를 아무것도 제거하지 않고 끕니다.",
+    ),
+    (
+        "Un appareil désactivé ne se lance plus, même après un redémarrage. Vous pouvez le réactiver à tout moment.",
+        "사용 안 함으로 설정한 장치는 다시 시작한 뒤에도 켜지지 않습니다. 언제든지 다시 켤 수 있습니다.",
+    ),
+    (
+        "Pour désactiver un appareil, Windows demande les droits d'administrateur.",
+        "장치를 사용 안 함으로 설정하려면 Windows에서 관리자 권한이 필요합니다.",
+    ),
+    (
+        "Montrer aussi les pilotes fournis par Windows",
+        "Windows에 포함된 드라이버도 표시",
+    ),
+    ("Changement en cours…", "변경하는 중…"),
+    ("Lecture des appareils…", "장치를 읽는 중…"),
+    ("Aucun appareil à montrer.", "표시할 장치가 없습니다."),
+    ("Tout réactiver", "모두 다시 켜기"),
+    (
+        "Remet en marche tout ce que Balai a désactivé",
+        "Balai가 끈 장치를 모두 다시 켭니다",
+    ),
+    ("{} est de nouveau en marche.", "{} 장치를 다시 켰습니다."),
+    (
+        "{} est désactivé. Vous pouvez le réactiver ici à tout moment.",
+        "{} 장치를 사용 안 함으로 설정했습니다. 여기에서 언제든지 다시 켤 수 있습니다.",
+    ),
+    (
+        "Le changement de {} se fera au prochain redémarrage du PC.",
+        "{} 장치의 변경 사항은 다음에 PC를 다시 시작할 때 적용됩니다.",
+    ),
+    (
+        "Windows a refusé de changer {}.",
+        "Windows에서 {} 장치의 변경을 거부했습니다.",
+    ),
+    (
+        "Certains appareils n'ont pas pu être réactivés : ils sont peut-être débranchés.",
+        "일부 장치를 다시 켜지 못했습니다. 연결되어 있지 않을 수 있습니다.",
+    ),
+    (
+        "Certains changements se feront au prochain redémarrage du PC.",
+        "일부 변경 사항은 다음에 PC를 다시 시작할 때 적용됩니다.",
+    ),
+    (
+        "Tout ce que Balai avait désactivé est de nouveau en marche.",
+        "Balai가 껐던 장치를 모두 다시 켰습니다.",
+    ),
+    (
+        "Vous pourrez le réactiver ici à tout moment.",
+        "여기에서 언제든지 다시 켤 수 있습니다.",
+    ),
+    ("Désactiver {} ?", "{} 장치를 사용 안 함으로 설정할까요?"),
+    ("Désactiver", "사용 안 함"),
+    ("Ajoutés par des logiciels", "프로그램이 추가한 장치"),
+    ("Matériel", "하드웨어"),
+    ("Débranchés en ce moment", "현재 연결되지 않은 장치"),
+    ("Son", "사운드"),
+    ("Caméra", "카메라"),
+    ("Bluetooth", "Bluetooth"),
+    ("Lecteur d'empreintes", "지문 인식기"),
+    ("Carte réseau virtuelle", "가상 네트워크 어댑터"),
+    ("Réseau", "네트워크"),
+    ("Capteur", "센서"),
+    ("Téléphone ou appareil photo", "휴대폰 또는 카메라"),
+    ("Imprimante", "프린터"),
+    ("Appareil", "장치"),
+    (
+        "Le son ne passera plus par cet appareil.",
+        "이 장치로 더 이상 소리가 나오거나 들어가지 않습니다.",
+    ),
+    (
+        "Plus aucune appli ne pourra se servir de cette caméra.",
+        "어떤 앱도 이 카메라를 사용할 수 없게 됩니다.",
+    ),
+    (
+        "Les claviers, souris et casques Bluetooth ne marcheront plus.",
+        "Bluetooth 키보드, 마우스, 헤드셋을 사용할 수 없게 됩니다.",
+    ),
+    (
+        "Il faudra vous connecter avec votre code ou votre mot de passe.",
+        "PIN 또는 암호로 로그인해야 합니다.",
+    ),
+    (
+        "Ce qui passe par cette carte réseau sera coupé, par exemple un VPN.",
+        "이 네트워크 어댑터를 통하는 연결(예: VPN)이 끊어집니다.",
+    ),
+    (
+        "Ce qui se sert de cet appareil ne marchera plus.",
+        "이 장치를 사용하는 기능이 작동하지 않게 됩니다.",
+    ),
+    (
+        "Votre PC en a besoin : à laisser en marche.",
+        "PC에 필요합니다. 켜 두세요.",
+    ),
+    (
+        "Windows ne permet pas d'arrêter cet appareil.",
+        "Windows에서 이 장치를 끌 수 없습니다.",
+    ),
+    (
+        "Débranché : branchez-le pour le régler.",
+        "연결되지 않음: 연결한 뒤 설정하세요.",
+    ),
+    ("Désactivé par Balai", "Balai가 끔"),
+    ("En marche", "켜짐"),
+    ("Rechercher un appareil", "장치 검색"),
+    (
+        "Aucun appareil ne correspond à « {} ».",
+        "“{}”과(와) 일치하는 장치가 없습니다.",
+    ),
+    ("Montrer les appareils cachés", "숨겨진 장치 표시"),
+    (
+        "Comme « Afficher les périphériques cachés » du Gestionnaire de périphériques",
+        "장치 관리자의 “숨겨진 장치 표시”와 같습니다",
+    ),
+    ("Problème signalé par Windows", "Windows에서 보고한 문제"),
+    (
+        "Windows n'a pas trouvé de pilote pour cet appareil.",
+        "Windows에서 이 장치의 드라이버를 찾지 못했습니다.",
+    ),
+    (
+        "Redémarrez le PC pour finir le changement.",
+        "변경을 마치려면 PC를 다시 시작하세요.",
+    ),
+    (
+        "Le pilote doit être réinstallé.",
+        "드라이버를 다시 설치해야 합니다.",
+    ),
+    (
+        "Le pilote est absent ou abîmé.",
+        "드라이버가 없거나 손상되었습니다.",
+    ),
+    (
+        "L'appareil ne peut pas démarrer.",
+        "장치를 시작할 수 없습니다.",
+    ),
+    (
+        "Pas assez de ressources libres pour cet appareil.",
+        "이 장치에 사용할 수 있는 리소스가 부족합니다.",
+    ),
+    (
+        "Sa configuration dans le registre est abîmée.",
+        "레지스트리의 설정이 손상되었습니다.",
+    ),
+    (
+        "Il ne fonctionne pas correctement.",
+        "제대로 작동하지 않습니다.",
+    ),
+    (
+        "Windows l'a arrêté après un problème signalé par l'appareil.",
+        "장치에서 문제를 보고하여 Windows가 중지했습니다.",
+    ),
+    (
+        "Son pilote a été bloqué, car il pose problème avec Windows.",
+        "드라이버가 Windows에서 문제를 일으켜 차단되었습니다.",
+    ),
+    (
+        "Windows ne peut pas vérifier la signature de son pilote.",
+        "Windows에서 드라이버 서명을 확인할 수 없습니다.",
+    ),
+    (
+        "Windows signale un problème.",
+        "Windows에서 문제를 보고했습니다.",
+    ),
+    ("{} (code {})", "{} (코드 {})"),
+    ("Débranché", "연결 안 됨"),
+    ("Arrêté", "중지됨"),
+    ("Pilote manquant", "드라이버 없음"),
+    ("Redémarrage nécessaire", "다시 시작 필요"),
+    ("Problème", "문제"),
+    ("Pilote {}, du {}", "드라이버 {}, {}"),
+    ("Pilote {}", "드라이버 {}"),
+    ("{0}/{1}/{2}", "{2}. {1}. {0}."),
+    ("installé le {}", "{}에 설치됨"),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

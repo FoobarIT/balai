@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 pub mod blocked;
 pub mod clean;
+pub mod devices;
 pub mod disk;
 pub mod drives;
 pub mod duplicates;
@@ -55,6 +56,7 @@ pub enum Page {
     Blocked,
     Moving,
     Startup,
+    Devices,
     Uninstall,
     Leftovers,
     Options,

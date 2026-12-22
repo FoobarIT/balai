@@ -1400,6 +1400,185 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Désinstalleur perdu", "アンインストーラーなし"),
     ("Composant", "コンポーネント"),
+    ("Pilotes", "ドライバー"),
+    (
+        "Arrêtez un appareil dont vous ne vous servez pas, sans rien désinstaller.",
+        "使っていないデバイスを、何もアンインストールせずに停止します。",
+    ),
+    (
+        "Un appareil désactivé ne se lance plus, même après un redémarrage. Vous pouvez le réactiver à tout moment.",
+        "無効にしたデバイスは、再起動後も起動しません。いつでも有効に戻せます。",
+    ),
+    (
+        "Pour désactiver un appareil, Windows demande les droits d'administrateur.",
+        "デバイスを無効にするには、Windows で管理者権限が必要です。",
+    ),
+    (
+        "Montrer aussi les pilotes fournis par Windows",
+        "Windows に付属のドライバーも表示",
+    ),
+    ("Changement en cours…", "変更しています…"),
+    ("Lecture des appareils…", "デバイスを読み込んでいます…"),
+    (
+        "Aucun appareil à montrer.",
+        "表示するデバイスはありません。",
+    ),
+    ("Tout réactiver", "すべて有効に戻す"),
+    (
+        "Remet en marche tout ce que Balai a désactivé",
+        "Balai が無効にしたものをすべて有効に戻します",
+    ),
+    ("{} est de nouveau en marche.", "{} を有効に戻しました。"),
+    (
+        "{} est désactivé. Vous pouvez le réactiver ici à tout moment.",
+        "{} を無効にしました。ここからいつでも有効に戻せます。",
+    ),
+    (
+        "Le changement de {} se fera au prochain redémarrage du PC.",
+        "{} の変更は、次に PC を再起動したときに反映されます。",
+    ),
+    (
+        "Windows a refusé de changer {}.",
+        "Windows が {} の変更を拒否しました。",
+    ),
+    (
+        "Certains appareils n'ont pas pu être réactivés : ils sont peut-être débranchés.",
+        "一部のデバイスを有効に戻せませんでした。接続されていない可能性があります。",
+    ),
+    (
+        "Certains changements se feront au prochain redémarrage du PC.",
+        "一部の変更は、次に PC を再起動したときに反映されます。",
+    ),
+    (
+        "Tout ce que Balai avait désactivé est de nouveau en marche.",
+        "Balai が無効にしたものをすべて有効に戻しました。",
+    ),
+    (
+        "Vous pourrez le réactiver ici à tout moment.",
+        "ここからいつでも有効に戻せます。",
+    ),
+    ("Désactiver {} ?", "{} を無効にしますか?"),
+    ("Désactiver", "無効にする"),
+    ("Ajoutés par des logiciels", "ソフトウェアが追加したもの"),
+    ("Matériel", "ハードウェア"),
+    ("Débranchés en ce moment", "現在接続されていないもの"),
+    ("Son", "サウンド"),
+    ("Caméra", "カメラ"),
+    ("Bluetooth", "Bluetooth"),
+    ("Lecteur d'empreintes", "指紋リーダー"),
+    ("Carte réseau virtuelle", "仮想ネットワーク アダプター"),
+    ("Réseau", "ネットワーク"),
+    ("Capteur", "センサー"),
+    ("Téléphone ou appareil photo", "スマートフォンまたはカメラ"),
+    ("Imprimante", "プリンター"),
+    ("Appareil", "デバイス"),
+    (
+        "Le son ne passera plus par cet appareil.",
+        "このデバイスから音が出入りしなくなります。",
+    ),
+    (
+        "Plus aucune appli ne pourra se servir de cette caméra.",
+        "どのアプリもこのカメラを使えなくなります。",
+    ),
+    (
+        "Les claviers, souris et casques Bluetooth ne marcheront plus.",
+        "Bluetooth のキーボード、マウス、ヘッドセットが使えなくなります。",
+    ),
+    (
+        "Il faudra vous connecter avec votre code ou votre mot de passe.",
+        "PIN またはパスワードでサインインする必要があります。",
+    ),
+    (
+        "Ce qui passe par cette carte réseau sera coupé, par exemple un VPN.",
+        "このネットワーク アダプターを通る接続 (VPN など) が切断されます。",
+    ),
+    (
+        "Ce qui se sert de cet appareil ne marchera plus.",
+        "このデバイスを使うものが動かなくなります。",
+    ),
+    (
+        "Votre PC en a besoin : à laisser en marche.",
+        "PC に必要です。有効のままにしてください。",
+    ),
+    (
+        "Windows ne permet pas d'arrêter cet appareil.",
+        "Windows ではこのデバイスを停止できません。",
+    ),
+    (
+        "Débranché : branchez-le pour le régler.",
+        "未接続です。接続してから設定してください。",
+    ),
+    ("Désactivé par Balai", "Balai で無効化"),
+    ("En marche", "有効"),
+    ("Rechercher un appareil", "デバイスを検索"),
+    (
+        "Aucun appareil ne correspond à « {} ».",
+        "「{}」に一致するデバイスはありません。",
+    ),
+    ("Montrer les appareils cachés", "非表示のデバイスを表示"),
+    (
+        "Comme « Afficher les périphériques cachés » du Gestionnaire de périphériques",
+        "デバイス マネージャーの「非表示のデバイスの表示」と同じです",
+    ),
+    ("Problème signalé par Windows", "Windows が報告した問題"),
+    (
+        "Windows n'a pas trouvé de pilote pour cet appareil.",
+        "Windows はこのデバイスのドライバーを見つけられませんでした。",
+    ),
+    (
+        "Redémarrez le PC pour finir le changement.",
+        "変更を完了するには PC を再起動してください。",
+    ),
+    (
+        "Le pilote doit être réinstallé.",
+        "ドライバーを再インストールする必要があります。",
+    ),
+    (
+        "Le pilote est absent ou abîmé.",
+        "ドライバーが見つからないか、破損しています。",
+    ),
+    (
+        "L'appareil ne peut pas démarrer.",
+        "デバイスを開始できません。",
+    ),
+    (
+        "Pas assez de ressources libres pour cet appareil.",
+        "このデバイスに使える空きリソースが足りません。",
+    ),
+    (
+        "Sa configuration dans le registre est abîmée.",
+        "レジストリ内の設定が破損しています。",
+    ),
+    (
+        "Il ne fonctionne pas correctement.",
+        "正しく動作していません。",
+    ),
+    (
+        "Windows l'a arrêté après un problème signalé par l'appareil.",
+        "デバイスが問題を報告したため、Windows が停止しました。",
+    ),
+    (
+        "Son pilote a été bloqué, car il pose problème avec Windows.",
+        "ドライバーが Windows で問題を起こすため、ブロックされました。",
+    ),
+    (
+        "Windows ne peut pas vérifier la signature de son pilote.",
+        "Windows はドライバーの署名を確認できません。",
+    ),
+    (
+        "Windows signale un problème.",
+        "Windows が問題を報告しています。",
+    ),
+    ("{} (code {})", "{} (コード {})"),
+    ("Débranché", "未接続"),
+    ("Arrêté", "停止"),
+    ("Pilote manquant", "ドライバーなし"),
+    ("Redémarrage nécessaire", "再起動が必要"),
+    ("Problème", "問題あり"),
+    ("Pilote {}, du {}", "ドライバー {}（{}）"),
+    ("Pilote {}", "ドライバー {}"),
+    ("{0}/{1}/{2}", "{2}/{1}/{0}"),
+    ("installé le {}", "{} にインストール"),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

@@ -129,6 +129,7 @@ pub mod icon {
     pub const LOCKED: char = '\u{e72e}';
     pub const MOVE: char = '\u{e8de}';
     pub const DONE: char = '\u{e73e}';
+    pub const DEVICES: char = '\u{e772}';
 }
 
 /// Police semi-grasse, pour les titres.

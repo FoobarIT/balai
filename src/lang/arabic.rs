@@ -1340,6 +1340,170 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Désinstalleur perdu", "برنامج إلغاء التثبيت مفقود"),
     ("Composant", "مكوّن"),
+    ("Pilotes", "برامج التشغيل"),
+    (
+        "Arrêtez un appareil dont vous ne vous servez pas, sans rien désinstaller.",
+        "أوقف جهازًا لا تستخدمه، دون إلغاء تثبيت أي شيء.",
+    ),
+    (
+        "Un appareil désactivé ne se lance plus, même après un redémarrage. Vous pouvez le réactiver à tout moment.",
+        "لا يعمل الجهاز المعطَّل بعد الآن، حتى بعد إعادة التشغيل. يمكنك إعادة تفعيله في أي وقت.",
+    ),
+    (
+        "Pour désactiver un appareil, Windows demande les droits d'administrateur.",
+        "لتعطيل جهاز، يطلب Windows صلاحيات المسؤول.",
+    ),
+    (
+        "Montrer aussi les pilotes fournis par Windows",
+        "إظهار برامج التشغيل المضمّنة في Windows أيضًا",
+    ),
+    ("Changement en cours…", "جارٍ التغيير…"),
+    ("Lecture des appareils…", "جارٍ قراءة الأجهزة…"),
+    ("Aucun appareil à montrer.", "لا توجد أجهزة لعرضها."),
+    ("Tout réactiver", "إعادة تفعيل الكل"),
+    (
+        "Remet en marche tout ce que Balai a désactivé",
+        "يعيد تفعيل كل ما عطّله Balai",
+    ),
+    ("{} est de nouveau en marche.", "عاد {} إلى العمل."),
+    (
+        "{} est désactivé. Vous pouvez le réactiver ici à tout moment.",
+        "تم تعطيل {}. يمكنك إعادة تفعيله من هنا في أي وقت.",
+    ),
+    (
+        "Le changement de {} se fera au prochain redémarrage du PC.",
+        "سيُطبَّق التغيير على {} عند إعادة تشغيل الكمبيوتر في المرة القادمة.",
+    ),
+    ("Windows a refusé de changer {}.", "رفض Windows تغيير {}."),
+    (
+        "Certains appareils n'ont pas pu être réactivés : ils sont peut-être débranchés.",
+        "تعذّرت إعادة تفعيل بعض الأجهزة: ربما تكون مفصولة.",
+    ),
+    (
+        "Certains changements se feront au prochain redémarrage du PC.",
+        "ستُطبَّق بعض التغييرات عند إعادة تشغيل الكمبيوتر في المرة القادمة.",
+    ),
+    (
+        "Tout ce que Balai avait désactivé est de nouveau en marche.",
+        "عاد كل ما عطّله Balai إلى العمل.",
+    ),
+    (
+        "Vous pourrez le réactiver ici à tout moment.",
+        "يمكنك إعادة تفعيله من هنا في أي وقت.",
+    ),
+    ("Désactiver {} ?", "هل تريد تعطيل {}؟"),
+    ("Désactiver", "تعطيل"),
+    ("Ajoutés par des logiciels", "أضافتها برامج"),
+    ("Matériel", "العتاد"),
+    ("Débranchés en ce moment", "مفصولة حاليًا"),
+    ("Son", "الصوت"),
+    ("Caméra", "الكاميرا"),
+    ("Bluetooth", "Bluetooth"),
+    ("Lecteur d'empreintes", "قارئ البصمات"),
+    ("Carte réseau virtuelle", "محوّل شبكة افتراضي"),
+    ("Réseau", "الشبكة"),
+    ("Capteur", "مستشعر"),
+    ("Téléphone ou appareil photo", "هاتف أو كاميرا"),
+    ("Imprimante", "طابعة"),
+    ("Appareil", "جهاز"),
+    (
+        "Le son ne passera plus par cet appareil.",
+        "لن يمر الصوت عبر هذا الجهاز بعد الآن.",
+    ),
+    (
+        "Plus aucune appli ne pourra se servir de cette caméra.",
+        "لن يتمكن أي تطبيق من استخدام هذه الكاميرا.",
+    ),
+    (
+        "Les claviers, souris et casques Bluetooth ne marcheront plus.",
+        "ستتوقف لوحات المفاتيح والفئران والسماعات التي تعمل عبر Bluetooth.",
+    ),
+    (
+        "Il faudra vous connecter avec votre code ou votre mot de passe.",
+        "سيتعيّن عليك تسجيل الدخول برمز PIN أو بكلمة المرور.",
+    ),
+    (
+        "Ce qui passe par cette carte réseau sera coupé, par exemple un VPN.",
+        "سينقطع كل ما يمر عبر محوّل الشبكة هذا، مثل VPN.",
+    ),
+    (
+        "Ce qui se sert de cet appareil ne marchera plus.",
+        "سيتوقف كل ما يستخدم هذا الجهاز.",
+    ),
+    (
+        "Votre PC en a besoin : à laisser en marche.",
+        "يحتاجه الكمبيوتر: اتركه يعمل.",
+    ),
+    (
+        "Windows ne permet pas d'arrêter cet appareil.",
+        "لا يسمح Windows بإيقاف هذا الجهاز.",
+    ),
+    (
+        "Débranché : branchez-le pour le régler.",
+        "مفصول: وصّله لتغيير إعداده.",
+    ),
+    ("Désactivé par Balai", "عطّله Balai"),
+    ("En marche", "يعمل"),
+    ("Rechercher un appareil", "البحث عن جهاز"),
+    (
+        "Aucun appareil ne correspond à « {} ».",
+        "لا يوجد جهاز يطابق «{}».",
+    ),
+    ("Montrer les appareils cachés", "إظهار الأجهزة المخفية"),
+    (
+        "Comme « Afficher les périphériques cachés » du Gestionnaire de périphériques",
+        "مثل «إظهار الأجهزة المخفية» في إدارة الأجهزة",
+    ),
+    ("Problème signalé par Windows", "مشكلة أبلغ عنها Windows"),
+    (
+        "Windows n'a pas trouvé de pilote pour cet appareil.",
+        "لم يعثر Windows على برنامج تشغيل لهذا الجهاز.",
+    ),
+    (
+        "Redémarrez le PC pour finir le changement.",
+        "أعد تشغيل الكمبيوتر لإكمال التغيير.",
+    ),
+    (
+        "Le pilote doit être réinstallé.",
+        "يجب إعادة تثبيت برنامج التشغيل.",
+    ),
+    (
+        "Le pilote est absent ou abîmé.",
+        "برنامج التشغيل مفقود أو تالف.",
+    ),
+    ("L'appareil ne peut pas démarrer.", "لا يمكن تشغيل الجهاز."),
+    (
+        "Pas assez de ressources libres pour cet appareil.",
+        "لا توجد موارد حرة كافية لهذا الجهاز.",
+    ),
+    (
+        "Sa configuration dans le registre est abîmée.",
+        "إعداداته في السجل تالفة.",
+    ),
+    ("Il ne fonctionne pas correctement.", "لا يعمل بشكل صحيح."),
+    (
+        "Windows l'a arrêté après un problème signalé par l'appareil.",
+        "أوقفه Windows بعد أن أبلغ الجهاز عن مشكلة.",
+    ),
+    (
+        "Son pilote a été bloqué, car il pose problème avec Windows.",
+        "تم حظر برنامج تشغيله لأنه يسبب مشكلات مع Windows.",
+    ),
+    (
+        "Windows ne peut pas vérifier la signature de son pilote.",
+        "لا يستطيع Windows التحقق من توقيع برنامج تشغيله.",
+    ),
+    ("Windows signale un problème.", "يبلغ Windows عن مشكلة."),
+    ("{} (code {})", "{} (الرمز {})"),
+    ("Débranché", "مفصول"),
+    ("Arrêté", "متوقف"),
+    ("Pilote manquant", "برنامج التشغيل مفقود"),
+    ("Redémarrage nécessaire", "يلزم إعادة التشغيل"),
+    ("Problème", "مشكلة"),
+    ("Pilote {}, du {}", "برنامج التشغيل {}، بتاريخ {}"),
+    ("Pilote {}", "برنامج التشغيل {}"),
+    ("{0}/{1}/{2}", "{0}/{1}/{2}"),
+    ("installé le {}", "ثُبّت في {}"),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

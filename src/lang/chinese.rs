@@ -1265,6 +1265,164 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Désinstalleur perdu", "卸载程序丢失"),
     ("Composant", "组件"),
+    ("Pilotes", "驱动程序"),
+    (
+        "Arrêtez un appareil dont vous ne vous servez pas, sans rien désinstaller.",
+        "停用您不使用的设备，无需卸载任何内容。",
+    ),
+    (
+        "Un appareil désactivé ne se lance plus, même après un redémarrage. Vous pouvez le réactiver à tout moment.",
+        "已停用的设备不会再启动，重启后也一样。您可以随时重新启用它。",
+    ),
+    (
+        "Pour désactiver un appareil, Windows demande les droits d'administrateur.",
+        "Windows 需要管理员权限才能停用设备。",
+    ),
+    (
+        "Montrer aussi les pilotes fournis par Windows",
+        "同时显示 Windows 自带的驱动程序",
+    ),
+    ("Changement en cours…", "正在更改…"),
+    ("Lecture des appareils…", "正在读取设备…"),
+    ("Aucun appareil à montrer.", "没有可显示的设备。"),
+    ("Tout réactiver", "全部重新启用"),
+    (
+        "Remet en marche tout ce que Balai a désactivé",
+        "重新启用 Balai 停用的所有设备",
+    ),
+    ("{} est de nouveau en marche.", "{} 已重新启用。"),
+    (
+        "{} est désactivé. Vous pouvez le réactiver ici à tout moment.",
+        "已停用 {}。您可以随时在这里重新启用它。",
+    ),
+    (
+        "Le changement de {} se fera au prochain redémarrage du PC.",
+        "{} 的更改将在下次重启电脑后生效。",
+    ),
+    ("Windows a refusé de changer {}.", "Windows 拒绝更改 {}。"),
+    (
+        "Certains appareils n'ont pas pu être réactivés : ils sont peut-être débranchés.",
+        "部分设备无法重新启用：它们可能未连接。",
+    ),
+    (
+        "Certains changements se feront au prochain redémarrage du PC.",
+        "部分更改将在下次重启电脑后生效。",
+    ),
+    (
+        "Tout ce que Balai avait désactivé est de nouveau en marche.",
+        "Balai 停用的所有设备都已重新启用。",
+    ),
+    (
+        "Vous pourrez le réactiver ici à tout moment.",
+        "您可以随时在这里重新启用它。",
+    ),
+    ("Désactiver {} ?", "要停用 {} 吗？"),
+    ("Désactiver", "停用"),
+    ("Ajoutés par des logiciels", "由软件添加"),
+    ("Matériel", "硬件"),
+    ("Débranchés en ce moment", "当前未连接"),
+    ("Son", "声音"),
+    ("Caméra", "摄像头"),
+    ("Bluetooth", "蓝牙"),
+    ("Lecteur d'empreintes", "指纹识别器"),
+    ("Carte réseau virtuelle", "虚拟网卡"),
+    ("Réseau", "网络"),
+    ("Capteur", "传感器"),
+    ("Téléphone ou appareil photo", "手机或相机"),
+    ("Imprimante", "打印机"),
+    ("Appareil", "设备"),
+    (
+        "Le son ne passera plus par cet appareil.",
+        "声音将不再通过此设备。",
+    ),
+    (
+        "Plus aucune appli ne pourra se servir de cette caméra.",
+        "任何应用都将无法使用此摄像头。",
+    ),
+    (
+        "Les claviers, souris et casques Bluetooth ne marcheront plus.",
+        "蓝牙键盘、鼠标和耳机将无法使用。",
+    ),
+    (
+        "Il faudra vous connecter avec votre code ou votre mot de passe.",
+        "您需要用 PIN 或密码登录。",
+    ),
+    (
+        "Ce qui passe par cette carte réseau sera coupé, par exemple un VPN.",
+        "通过此网卡的连接将被断开，例如 VPN。",
+    ),
+    (
+        "Ce qui se sert de cet appareil ne marchera plus.",
+        "使用此设备的功能将无法工作。",
+    ),
+    (
+        "Votre PC en a besoin : à laisser en marche.",
+        "电脑需要它：请保持启用。",
+    ),
+    (
+        "Windows ne permet pas d'arrêter cet appareil.",
+        "Windows 不允许停用此设备。",
+    ),
+    (
+        "Débranché : branchez-le pour le régler.",
+        "未连接：请连接后再设置。",
+    ),
+    ("Désactivé par Balai", "已被 Balai 停用"),
+    ("En marche", "已启用"),
+    ("Rechercher un appareil", "搜索设备"),
+    (
+        "Aucun appareil ne correspond à « {} ».",
+        "没有与“{}”匹配的设备。",
+    ),
+    ("Montrer les appareils cachés", "显示隐藏的设备"),
+    (
+        "Comme « Afficher les périphériques cachés » du Gestionnaire de périphériques",
+        "与设备管理器中的“显示隐藏的设备”相同",
+    ),
+    ("Problème signalé par Windows", "Windows 报告的问题"),
+    (
+        "Windows n'a pas trouvé de pilote pour cet appareil.",
+        "Windows 未找到此设备的驱动程序。",
+    ),
+    (
+        "Redémarrez le PC pour finir le changement.",
+        "请重启电脑以完成更改。",
+    ),
+    ("Le pilote doit être réinstallé.", "需要重新安装驱动程序。"),
+    ("Le pilote est absent ou abîmé.", "驱动程序缺失或已损坏。"),
+    ("L'appareil ne peut pas démarrer.", "设备无法启动。"),
+    (
+        "Pas assez de ressources libres pour cet appareil.",
+        "此设备没有足够的可用资源。",
+    ),
+    (
+        "Sa configuration dans le registre est abîmée.",
+        "它在注册表中的配置已损坏。",
+    ),
+    ("Il ne fonctionne pas correctement.", "它无法正常工作。"),
+    (
+        "Windows l'a arrêté après un problème signalé par l'appareil.",
+        "设备报告了问题，Windows 已将其停止。",
+    ),
+    (
+        "Son pilote a été bloqué, car il pose problème avec Windows.",
+        "其驱动程序已被阻止，因为它与 Windows 存在冲突。",
+    ),
+    (
+        "Windows ne peut pas vérifier la signature de son pilote.",
+        "Windows 无法验证其驱动程序的签名。",
+    ),
+    ("Windows signale un problème.", "Windows 报告了问题。"),
+    ("{} (code {})", "{}（代码 {}）"),
+    ("Débranché", "未连接"),
+    ("Arrêté", "已停止"),
+    ("Pilote manquant", "缺少驱动程序"),
+    ("Redémarrage nécessaire", "需要重启"),
+    ("Problème", "有问题"),
+    ("Pilote {}, du {}", "驱动程序 {}，日期 {}"),
+    ("Pilote {}", "驱动程序 {}"),
+    ("{0}/{1}/{2}", "{2}年{1}月{0}日"),
+    ("installé le {}", "安装于 {}"),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

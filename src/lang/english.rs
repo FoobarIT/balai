@@ -1349,6 +1349,182 @@ pub const TEXTS: &[(&str, &str)] = &[
     ),
     ("Désinstalleur perdu", "Uninstaller missing"),
     ("Composant", "Component"),
+    ("Pilotes", "Drivers"),
+    (
+        "Arrêtez un appareil dont vous ne vous servez pas, sans rien désinstaller.",
+        "Turn off a device you don't use, without uninstalling anything.",
+    ),
+    (
+        "Un appareil désactivé ne se lance plus, même après un redémarrage. Vous pouvez le réactiver à tout moment.",
+        "A disabled device no longer starts, even after a restart. You can turn it back on at any time.",
+    ),
+    (
+        "Pour désactiver un appareil, Windows demande les droits d'administrateur.",
+        "To disable a device, Windows asks for administrator rights.",
+    ),
+    (
+        "Montrer aussi les pilotes fournis par Windows",
+        "Also show drivers that come with Windows",
+    ),
+    ("Changement en cours…", "Changing…"),
+    ("Lecture des appareils…", "Reading devices…"),
+    ("Aucun appareil à montrer.", "No devices to show."),
+    ("Tout réactiver", "Turn all back on"),
+    (
+        "Remet en marche tout ce que Balai a désactivé",
+        "Turns back on everything Balai disabled",
+    ),
+    ("{} est de nouveau en marche.", "{} is on again."),
+    (
+        "{} est désactivé. Vous pouvez le réactiver ici à tout moment.",
+        "{} is disabled. You can turn it back on here at any time.",
+    ),
+    (
+        "Le changement de {} se fera au prochain redémarrage du PC.",
+        "The change to {} will take effect when the PC next restarts.",
+    ),
+    (
+        "Windows a refusé de changer {}.",
+        "Windows refused to change {}.",
+    ),
+    (
+        "Certains appareils n'ont pas pu être réactivés : ils sont peut-être débranchés.",
+        "Some devices could not be turned back on: they may be unplugged.",
+    ),
+    (
+        "Certains changements se feront au prochain redémarrage du PC.",
+        "Some changes will take effect when the PC next restarts.",
+    ),
+    (
+        "Tout ce que Balai avait désactivé est de nouveau en marche.",
+        "Everything Balai had disabled is on again.",
+    ),
+    (
+        "Vous pourrez le réactiver ici à tout moment.",
+        "You can turn it back on here at any time.",
+    ),
+    ("Désactiver {} ?", "Disable {}?"),
+    ("Désactiver", "Disable"),
+    ("Ajoutés par des logiciels", "Added by software"),
+    ("Matériel", "Hardware"),
+    ("Débranchés en ce moment", "Unplugged right now"),
+    ("Son", "Sound"),
+    ("Caméra", "Camera"),
+    ("Bluetooth", "Bluetooth"),
+    ("Lecteur d'empreintes", "Fingerprint reader"),
+    ("Carte réseau virtuelle", "Virtual network adapter"),
+    ("Réseau", "Network"),
+    ("Capteur", "Sensor"),
+    ("Téléphone ou appareil photo", "Phone or camera"),
+    ("Imprimante", "Printer"),
+    ("Appareil", "Device"),
+    (
+        "Le son ne passera plus par cet appareil.",
+        "Sound will no longer go through this device.",
+    ),
+    (
+        "Plus aucune appli ne pourra se servir de cette caméra.",
+        "No app will be able to use this camera any more.",
+    ),
+    (
+        "Les claviers, souris et casques Bluetooth ne marcheront plus.",
+        "Bluetooth keyboards, mice and headsets will stop working.",
+    ),
+    (
+        "Il faudra vous connecter avec votre code ou votre mot de passe.",
+        "You will have to sign in with your PIN or password.",
+    ),
+    (
+        "Ce qui passe par cette carte réseau sera coupé, par exemple un VPN.",
+        "Anything that goes through this network adapter, such as a VPN, will be cut off.",
+    ),
+    (
+        "Ce qui se sert de cet appareil ne marchera plus.",
+        "Anything that uses this device will stop working.",
+    ),
+    (
+        "Votre PC en a besoin : à laisser en marche.",
+        "Your PC needs it: leave it on.",
+    ),
+    (
+        "Windows ne permet pas d'arrêter cet appareil.",
+        "Windows does not allow this device to be turned off.",
+    ),
+    (
+        "Débranché : branchez-le pour le régler.",
+        "Unplugged: plug it in to change it.",
+    ),
+    ("Désactivé par Balai", "Disabled by Balai"),
+    ("En marche", "On"),
+    ("Rechercher un appareil", "Search for a device"),
+    (
+        "Aucun appareil ne correspond à « {} ».",
+        "No device matches \"{}\".",
+    ),
+    ("Montrer les appareils cachés", "Show hidden devices"),
+    (
+        "Comme « Afficher les périphériques cachés » du Gestionnaire de périphériques",
+        "Like \"Show hidden devices\" in Device Manager",
+    ),
+    (
+        "Problème signalé par Windows",
+        "Problem reported by Windows",
+    ),
+    (
+        "Windows n'a pas trouvé de pilote pour cet appareil.",
+        "Windows did not find a driver for this device.",
+    ),
+    (
+        "Redémarrez le PC pour finir le changement.",
+        "Restart the PC to finish the change.",
+    ),
+    (
+        "Le pilote doit être réinstallé.",
+        "The driver needs to be reinstalled.",
+    ),
+    (
+        "Le pilote est absent ou abîmé.",
+        "The driver is missing or damaged.",
+    ),
+    (
+        "L'appareil ne peut pas démarrer.",
+        "The device cannot start.",
+    ),
+    (
+        "Pas assez de ressources libres pour cet appareil.",
+        "Not enough free resources for this device.",
+    ),
+    (
+        "Sa configuration dans le registre est abîmée.",
+        "Its settings in the registry are damaged.",
+    ),
+    (
+        "Il ne fonctionne pas correctement.",
+        "It is not working properly.",
+    ),
+    (
+        "Windows l'a arrêté après un problème signalé par l'appareil.",
+        "Windows stopped it after the device reported a problem.",
+    ),
+    (
+        "Son pilote a été bloqué, car il pose problème avec Windows.",
+        "Its driver was blocked because it causes problems with Windows.",
+    ),
+    (
+        "Windows ne peut pas vérifier la signature de son pilote.",
+        "Windows cannot verify the signature of its driver.",
+    ),
+    ("Windows signale un problème.", "Windows reports a problem."),
+    ("{} (code {})", "{} (code {})"),
+    ("Débranché", "Unplugged"),
+    ("Arrêté", "Stopped"),
+    ("Pilote manquant", "Driver missing"),
+    ("Redémarrage nécessaire", "Restart needed"),
+    ("Problème", "Problem"),
+    ("Pilote {}, du {}", "Driver {}, from {}"),
+    ("Pilote {}", "Driver {}"),
+    ("{0}/{1}/{2}", "{2}-{1}-{0}"),
+    ("installé le {}", "installed on {}"),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[
