@@ -26,8 +26,9 @@ use windows::Win32::Devices::Properties::{
     DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverProvider,
     DEVPKEY_Device_DriverVersion, DEVPKEY_Device_FriendlyName, DEVPKEY_Device_InstallDate,
     DEVPKEY_Device_InstanceId, DEVPKEY_Device_IsPresent, DEVPKEY_Device_Manufacturer,
-    DEVPKEY_Device_ProblemCode, DEVPROP_TYPE_BOOLEAN, DEVPROP_TYPE_FILETIME, DEVPROP_TYPE_STRING,
-    DEVPROP_TYPE_UINT32, DEVPROPTYPE,
+    DEVPKEY_Device_Parent, DEVPKEY_Device_ProblemCode, DEVPKEY_Device_Service,
+    DEVPROP_TYPE_BOOLEAN, DEVPROP_TYPE_FILETIME, DEVPROP_TYPE_STRING, DEVPROP_TYPE_UINT32,
+    DEVPROPTYPE,
 };
 use windows::Win32::Foundation::{
     CloseHandle, DEVPROPKEY, FILETIME, HANDLE, HWND, LPARAM, WAIT_TIMEOUT, WPARAM,
@@ -667,6 +668,10 @@ pub struct DeviceInfo {
     pub driver_date: Option<u64>,
     /// Installation de ce pilote sur ce PC, en secondes depuis 1970.
     pub installed: Option<u64>,
+    /// Identifiant de l'appareil auquel il est branché.
+    pub parent: String,
+    /// Nom du service qui le fait marcher, comme « USBHUB3 ».
+    pub service: String,
 }
 
 /// Ferme la liste d'appareils à la fin.
@@ -801,6 +806,8 @@ pub fn devices() -> Vec<DeviceInfo> {
             driver_version: device_text(&set, &data, &DEVPKEY_Device_DriverVersion),
             driver_date: device_date(&set, &data, &DEVPKEY_Device_DriverDate),
             installed: device_date(&set, &data, &DEVPKEY_Device_InstallDate),
+            parent: device_text(&set, &data, &DEVPKEY_Device_Parent),
+            service: device_text(&set, &data, &DEVPKEY_Device_Service),
             software: status & DN_ROOT_ENUMERATED.0 != 0
                 || upper.starts_with(r"ROOT\")
                 || upper.starts_with(r"SWD\"),

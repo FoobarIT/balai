@@ -1579,6 +1579,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Pilote {}", "ドライバー {}"),
     ("{0}/{1}/{2}", "{2}/{1}/{0}"),
     ("installé le {}", "{} にインストール"),
+    (
+        "Votre clavier, votre souris ou un disque passe par cet appareil : à laisser en marche.",
+        "キーボード、マウス、またはディスクがこのデバイスを経由しています。有効のままにしてください。",
+    ),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

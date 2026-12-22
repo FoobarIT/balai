@@ -30,6 +30,8 @@ pub enum Lock {
     Refused,
     /// Débranché : Windows ne peut le régler que lorsqu'il est là.
     Absent,
+    /// Le clavier, la souris ou un disque passe par lui, comme par un récepteur sans fil.
+    Carries,
 }
 
 /// État de l'appareil, comme dans ses propriétés du Gestionnaire de périphériques.
@@ -94,10 +96,12 @@ pub struct Device {
     pub lock: Option<Lock>,
     /// Désactivé depuis Balai : « Tout réactiver » le remet en marche.
     pub by_balai: bool,
+    /// Identifiant de l'appareil auquel il est branché.
+    parent: String,
 }
 
 /// Catégories sans lesquelles le PC ne démarre plus, ne s'affiche plus ou ne répond plus.
-const ESSENTIAL: [&str; 17] = [
+const ESSENTIAL: [&str; 15] = [
     "system",
     "computer",
     "processor",
@@ -108,13 +112,17 @@ const ESSENTIAL: [&str; 17] = [
     "volumesnapshot",
     "keyboard",
     "mouse",
-    "hidclass",
     "display",
     "monitor",
-    "usb",
     "securitydevices",
     "firmware",
     "legacydriver",
+];
+
+/// Services des contrôleurs et concentrateurs USB : un clavier peut y être branché à
+/// tout moment, même s'il n'y en a aucun aujourd'hui.
+const USB_HUBS: [&str; 6] = [
+    "usbhub", "usbhub3", "usbxhci", "usbehci", "usbohci", "usbuhci",
 ];
 
 /// Morceaux techniques d'autres appareils : montrés seulement avec ceux de Windows.
@@ -133,6 +141,7 @@ pub fn list() -> Vec<Device> {
         .into_iter()
         .filter_map(|info| sort_out(info, &mine))
         .collect();
+    protect_parents(&mut devices);
     // Dans chaque partie, ce que l'on peut changer passe avant ce qui est bloqué.
     devices.sort_by_key(|d| (d.group, d.lock.is_some(), d.name.to_lowercase()));
     devices
@@ -193,8 +202,17 @@ fn sort_out(info: DeviceInfo, mine: &[String]) -> Option<Device> {
     // (VPN, machines virtuelles) sont proposées. Un « appareil système » ajouté par le
     // logiciel d'un autre éditeur, comme le bus virtuel d'un utilitaire de souris, n'est
     // pas indispensable au PC.
+    // De même pour le clavier ou la souris virtuels d'un logiciel : le vrai clavier ne
+    // passe pas par eux.
     let added = info.software && third_party;
-    let essential = (ESSENTIAL.contains(&class.as_str()) && !(class == "system" && added))
+    let replaceable = added && matches!(class.as_str(), "system" | "keyboard" | "mouse");
+    let upper = info.id.to_ascii_uppercase();
+    let usb_hub = class == "usb"
+        && (USB_HUBS.contains(&info.service.to_lowercase().as_str())
+            || upper.starts_with(r"PCI\")
+            || upper.starts_with(r"USB\ROOT_HUB"));
+    let essential = (ESSENTIAL.contains(&class.as_str()) && !replaceable)
+        || usb_hub
         || (class == "net" && !info.software);
     let lock = if essential {
         Some(Lock::Essential)
@@ -214,6 +232,7 @@ fn sort_out(info: DeviceInfo, mine: &[String]) -> Option<Device> {
         driver_version: info.driver_version,
         driver_date: info.driver_date,
         installed: info.installed,
+        parent: info.parent,
         id: info.id,
         name: info.name,
         category: info.category,
@@ -234,6 +253,34 @@ fn kind_of(class: &str) -> Kind {
         "wpd" => Kind::Phone,
         "printer" => Kind::Printer,
         _ => Kind::Other,
+    }
+}
+
+/// Bloque aussi chaque appareil par lequel passe un appareil indispensable : le récepteur
+/// sans fil d'un clavier, la puce Bluetooth d'une souris, le boîtier d'un disque externe.
+fn protect_parents(devices: &mut [Device]) {
+    let place: std::collections::HashMap<String, usize> = devices
+        .iter()
+        .enumerate()
+        .map(|(index, d)| (d.id.to_lowercase(), index))
+        .collect();
+    let needed: Vec<usize> = (0..devices.len())
+        .filter(|&i| {
+            devices[i].lock == Some(Lock::Essential) && devices[i].state != State::Unplugged
+        })
+        .collect();
+    for start in needed {
+        let mut parent = devices[start].parent.to_lowercase();
+        // L'arbre de Windows a quelques étages ; la limite protège d'une boucle.
+        for _ in 0..64 {
+            let Some(&index) = place.get(&parent) else {
+                break;
+            };
+            if devices[index].lock.is_none() {
+                devices[index].lock = Some(Lock::Carries);
+            }
+            parent = devices[index].parent.to_lowercase();
+        }
     }
 }
 
@@ -348,6 +395,7 @@ impl Device {
             installed: Some(1_735_000_000),
             lock,
             by_balai: false,
+            parent: String::new(),
         }
     }
 }
@@ -376,13 +424,19 @@ mod tests {
             driver_version: String::new(),
             driver_date: None,
             installed: None,
+            parent: String::new(),
+            service: String::new(),
         }
     }
 
     #[test]
     fn essential_devices_are_locked() {
-        for class in ["DiskDrive", "Keyboard", "Display", "HIDClass", "USB"] {
-            let device = sort_out(info(class, "Contoso"), &[]).unwrap();
+        for class in ["DiskDrive", "Keyboard", "Display", "Mouse"] {
+            let hardware = DeviceInfo {
+                software: false,
+                ..info(class, "Contoso")
+            };
+            let device = sort_out(hardware, &[]).unwrap();
             assert_eq!(device.lock, Some(Lock::Essential), "{class}");
         }
         let card = DeviceInfo {
@@ -406,11 +460,63 @@ mod tests {
             ..info("System", "Intel")
         };
         assert_eq!(sort_out(chipset, &[]).unwrap().lock, Some(Lock::Essential));
+        // Contrôleurs et concentrateurs USB bloqués ; un casque ou une manette USB, non.
+        let usb = |id: &str, service: &str| {
+            let device = DeviceInfo {
+                id: id.into(),
+                service: service.into(),
+                software: false,
+                ..info("USB", "Microsoft")
+            };
+            sort_out(device, &[]).unwrap().lock
+        };
+        assert_eq!(usb(r"USB\VID_1&PID_2\3", "USBHUB3"), Some(Lock::Essential));
+        assert_eq!(
+            usb(r"PCI\VEN_8086&DEV_1\3", "USBXHCI"),
+            Some(Lock::Essential)
+        );
+        assert_eq!(usb(r"USB\ROOT_HUB30\4", ""), Some(Lock::Essential));
+        assert_eq!(usb(r"USB\VID_1&PID_2\3", "usbccgp"), None);
+        assert_eq!(
+            sort_out(info("HIDClass", "Logitech"), &[]).unwrap().lock,
+            None
+        );
+        // Clavier virtuel d'un logiciel : le vrai clavier ne passe pas par lui.
+        assert_eq!(
+            sort_out(info("Keyboard", "Logitech"), &[]).unwrap().lock,
+            None
+        );
         let vpn = sort_out(info("Net", "WireGuard LLC"), &[]).unwrap();
         assert_eq!(
             (vpn.lock, vpn.group, vpn.kind),
             (None, Group::Software, Kind::Network)
         );
+    }
+
+    #[test]
+    fn what_the_keyboard_goes_through_is_locked() {
+        let device = |id: &str, parent: &str, class: &str| {
+            let info = DeviceInfo {
+                id: id.into(),
+                parent: parent.into(),
+                software: false,
+                ..info(class, "Contoso")
+            };
+            sort_out(info, &[]).unwrap()
+        };
+        let mut devices = vec![
+            device("clavier", "entree", "Keyboard"),
+            device("entree", "recepteur", "HIDClass"),
+            device("recepteur", "hub", "USB"),
+            device("casque", "hub", "MEDIA"),
+            device("manette", "autre", "HIDClass"),
+        ];
+        protect_parents(&mut devices);
+        let lock = |name: &str| devices.iter().find(|d| d.id == name).unwrap().lock;
+        assert_eq!(lock("clavier"), Some(Lock::Essential));
+        assert_eq!(lock("entree"), Some(Lock::Carries));
+        assert_eq!(lock("recepteur"), Some(Lock::Carries));
+        assert_eq!((lock("casque"), lock("manette")), (None, None));
     }
 
     #[test]
@@ -518,6 +624,29 @@ mod tests {
         let gone = shown.iter().filter(|d| d.group == Group::Absent);
         let from_windows = gone.filter(|d| d.maker.to_lowercase().starts_with("microsoft"));
         assert!(from_windows.into_iter().all(|d| d.show == Show::Hidden));
+        // Tout ce par quoi passent le clavier et la souris de ce PC reste bloqué.
+        let mut checked = 0;
+        for device in shown
+            .iter()
+            .filter(|d| d.lock == Some(Lock::Essential) && d.state == State::Working)
+        {
+            let parent = shown
+                .iter()
+                .find(|p| p.id.eq_ignore_ascii_case(&device.parent));
+            if let Some(parent) = parent {
+                assert!(
+                    parent.lock.is_some(),
+                    "{} porte {}",
+                    parent.name,
+                    device.name
+                );
+                checked += 1;
+            }
+        }
+        assert!(
+            checked > 0,
+            "aucun appareil indispensable relié à un parent"
+        );
         let disk = shown
             .iter()
             .find(|d| d.id.to_uppercase().starts_with("SCSI\\DISK"));

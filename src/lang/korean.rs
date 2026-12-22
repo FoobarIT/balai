@@ -1519,6 +1519,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Pilote {}", "드라이버 {}"),
     ("{0}/{1}/{2}", "{2}. {1}. {0}."),
     ("installé le {}", "{}에 설치됨"),
+    (
+        "Votre clavier, votre souris ou un disque passe par cet appareil : à laisser en marche.",
+        "키보드, 마우스 또는 디스크가 이 장치를 거쳐 연결되어 있습니다. 켜 두세요.",
+    ),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

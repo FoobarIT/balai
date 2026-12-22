@@ -1609,6 +1609,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Pilote {}", "Treiber {}"),
     ("{0}/{1}/{2}", "{0}.{1}.{2}"),
     ("installé le {}", "installiert am {}"),
+    (
+        "Votre clavier, votre souris ou un disque passe par cet appareil : à laisser en marche.",
+        "Ihre Tastatur, Ihre Maus oder ein Laufwerk hängt an diesem Gerät: aktiviert lassen.",
+    ),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

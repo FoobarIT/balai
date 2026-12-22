@@ -391,6 +391,9 @@ fn device_card(ui: &mut Ui, device: &Device, can_change: bool) -> Option<bool> {
         Some(Lock::Essential) => Some(tr!("Votre PC en a besoin : à laisser en marche.")),
         Some(Lock::Refused) => Some(tr!("Windows ne permet pas d'arrêter cet appareil.")),
         Some(Lock::Absent) => Some(tr!("Débranché : branchez-le pour le régler.")),
+        Some(Lock::Carries) => Some(tr!(
+            "Votre clavier, votre souris ou un disque passe par cet appareil : à laisser en marche."
+        )),
         None => None,
     };
     let mut wanted = device.enabled;

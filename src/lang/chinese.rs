@@ -1423,6 +1423,10 @@ pub const TEXTS: &[(&str, &str)] = &[
     ("Pilote {}", "驱动程序 {}"),
     ("{0}/{1}/{2}", "{2}年{1}月{0}日"),
     ("installé le {}", "安装于 {}"),
+    (
+        "Votre clavier, votre souris ou un disque passe par cet appareil : à laisser en marche.",
+        "您的键盘、鼠标或磁盘通过此设备连接：请保持启用。",
+    ),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[
