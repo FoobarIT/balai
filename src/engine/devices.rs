@@ -303,9 +303,11 @@ impl Device {
     }
 
     /// Arrête ou remet en marche l'appareil, et note ce que Balai a arrêté.
-    pub fn set_enabled(&mut self, enabled: bool) -> Outcome {
+    /// \`anyway\` passe outre les blocages de Balai, en mode avancé. Ceux de Windows restent.
+    pub fn set_enabled(&mut self, enabled: bool, anyway: bool) -> Outcome {
         // Remettre en marche est toujours sans danger ; arrêter, seulement sans verrou.
-        if !enabled && self.lock.is_some() {
+        let windows_says_no = matches!(self.lock, Some(Lock::Absent));
+        if !enabled && self.lock.is_some() && (!anyway || windows_says_no) {
             return Outcome::Refused;
         }
         let outcome = match winapi::set_device_enabled(&self.id, enabled) {

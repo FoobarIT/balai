@@ -1583,6 +1583,10 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Votre clavier, votre souris ou un disque passe par cet appareil : à laisser en marche.",
         "キーボード、マウス、またはディスクがこのデバイスを経由しています。有効のままにしてください。",
     ),
+    (
+        "Attention : Balai déconseille d'arrêter cet appareil. Si votre clavier, votre souris ou votre écran cesse de marcher, vous ne pourrez peut-être plus vous en servir pour le réactiver.",
+        "注意: Balai はこのデバイスの停止をおすすめしません。キーボード、マウス、画面が動かなくなると、それを使って有効に戻せなくなる可能性があります。",
+    ),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

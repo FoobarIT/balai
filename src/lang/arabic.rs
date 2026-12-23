@@ -1508,6 +1508,10 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Votre clavier, votre souris ou un disque passe par cet appareil : à laisser en marche.",
         "تمر لوحة المفاتيح أو الفأرة أو قرص عبر هذا الجهاز: اتركه يعمل.",
     ),
+    (
+        "Attention : Balai déconseille d'arrêter cet appareil. Si votre clavier, votre souris ou votre écran cesse de marcher, vous ne pourrez peut-être plus vous en servir pour le réactiver.",
+        "تنبيه: لا ينصح Balai بإيقاف هذا الجهاز. إذا توقفت لوحة المفاتيح أو الفأرة أو الشاشة عن العمل، فقد لا تتمكن من استخدامها لإعادة تفعيله.",
+    ),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

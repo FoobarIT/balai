@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.8.1-8298ff" alt="Version 0.8.1">
+  <img src="https://img.shields.io/badge/version-0.8.2-8298ff" alt="Version 0.8.2">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-3742aa" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/languages-9-763ea6" alt="9 languages">
 </p>
@@ -62,7 +62,7 @@ Balai requires 64-bit Windows 10 or 11. Two downloads are available on the [rele
 The program is not code-signed, so Windows SmartScreen may show a warning the first time. You can check your download against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Balai-Setup-0.8.1.exe
+Get-FileHash .\Balai-Setup-0.8.2.exe
 ```
 
 ## Safety
@@ -74,7 +74,7 @@ Get-FileHash .\Balai-Setup-0.8.1.exe
 - If you close Balai while it is moving or deleting something, it offers to finish first. It also keeps the PC awake during long tasks.
 - Registry entries are saved as `.reg` files in `%LOCALAPPDATA%\Balai\Sauvegardes` before they are removed. Double-click one to restore it. Scheduled tasks are saved as `.xml` files.
 - Symbolic links and junctions are never followed, and online-only OneDrive files are not downloaded.
-- Drivers are reported but never removed. The Drivers page only turns devices off and on: it never changes how a driver starts with Windows, and never offers the disks, keyboard, mouse, display, USB controllers and hubs, physical network adapters, or any device your keyboard, mouse or a disk goes through, such as a wireless receiver. Balai remembers what it turned off, and "Turn all back on" restores it.
+- Drivers are reported but never removed. The Drivers page only turns devices off and on: it never changes how a driver starts with Windows, and never offers the disks, keyboard, mouse, display, USB controllers and hubs, physical network adapters, or any device your keyboard, mouse or a disk goes through, such as a wireless receiver. In advanced mode, these devices can be turned off anyway, after a red warning. Balai remembers what it turned off, and "Turn all back on" restores it.
 - Force delete asks programs to close before stopping any of them, never stops a part of Windows, and refuses to delete Windows itself, a whole drive or your main folders.
 
 There is no general registry cleaner and no "PC booster": the gain is negligible and the risk is real.

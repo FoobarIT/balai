@@ -1523,6 +1523,10 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Votre clavier, votre souris ou un disque passe par cet appareil : à laisser en marche.",
         "키보드, 마우스 또는 디스크가 이 장치를 거쳐 연결되어 있습니다. 켜 두세요.",
     ),
+    (
+        "Attention : Balai déconseille d'arrêter cet appareil. Si votre clavier, votre souris ou votre écran cesse de marcher, vous ne pourrez peut-être plus vous en servir pour le réactiver.",
+        "주의: Balai는 이 장치를 끄지 않는 것을 권장합니다. 키보드, 마우스 또는 화면이 작동하지 않게 되면 이를 사용해 다시 켜지 못할 수 있습니다.",
+    ),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

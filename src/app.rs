@@ -95,6 +95,7 @@ impl App {
         self.disk.set_advanced(advanced);
         self.duplicates.set_advanced(advanced);
         self.uninstall.set_advanced(advanced);
+        self.devices.set_advanced(advanced);
     }
 
     /// Rouvre la confirmation de ce logiciel dès que la liste est lue.
@@ -1139,6 +1140,35 @@ mod tests {
         capture(&mut harness, "pilotes-confirmation");
         click(&mut harness, "Annuler");
         assert!(!is_shown(&harness, "Désactiver HD Webcam ?"));
+
+        // En mode avancé, un appareil bloqué s'ouvre aussi, avec un avertissement.
+        harness.state_mut().devices.set_search("graphics");
+        harness.run_steps(3);
+        click(&mut harness, "Fabrikam Graphics");
+        assert!(
+            !is_shown(&harness, "Désactiver Fabrikam Graphics ?"),
+            "bloqué hors mode avancé"
+        );
+        toggle_advanced(&mut harness);
+        assert!(harness.state().devices.advanced());
+        harness.state_mut().devices.set_search("graphics");
+        harness.run_steps(3);
+        click(&mut harness, "Fabrikam Graphics");
+        assert!(is_shown(&harness, "Désactiver Fabrikam Graphics ?"));
+        assert!(
+            harness
+                .query_by_label_contains("Balai déconseille d'arrêter cet appareil")
+                .is_some()
+        );
+        capture(&mut harness, "pilotes-avance");
+        click(&mut harness, "Annuler");
+        assert!(
+            !harness.state().devices.is_busy(),
+            "aucun changement demandé à Windows"
+        );
+        toggle_advanced(&mut harness);
+        harness.state_mut().devices.set_search("webcam");
+        harness.run_steps(3);
         assert!(
             !harness.state().devices.is_busy(),
             "aucun changement demandé à Windows"

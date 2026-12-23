@@ -1601,6 +1601,10 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Votre clavier, votre souris ou un disque passe par cet appareil : à laisser en marche.",
         "Su teclado, su ratón o un disco pasa por este dispositivo: déjelo activado.",
     ),
+    (
+        "Attention : Balai déconseille d'arrêter cet appareil. Si votre clavier, votre souris ou votre écran cesse de marcher, vous ne pourrez peut-être plus vous en servir pour le réactiver.",
+        "Atención: Balai desaconseja desactivar este dispositivo. Si su teclado, su ratón o su pantalla deja de funcionar, quizá no pueda usarlo para volver a activarlo.",
+    ),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

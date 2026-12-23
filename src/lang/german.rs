@@ -1613,6 +1613,10 @@ pub const TEXTS: &[(&str, &str)] = &[
         "Votre clavier, votre souris ou un disque passe par cet appareil : à laisser en marche.",
         "Ihre Tastatur, Ihre Maus oder ein Laufwerk hängt an diesem Gerät: aktiviert lassen.",
     ),
+    (
+        "Attention : Balai déconseille d'arrêter cet appareil. Si votre clavier, votre souris ou votre écran cesse de marcher, vous ne pourrez peut-être plus vous en servir pour le réactiver.",
+        "Achtung: Balai rät davon ab, dieses Gerät abzuschalten. Wenn Ihre Tastatur, Ihre Maus oder Ihr Bildschirm nicht mehr funktioniert, können Sie es damit vielleicht nicht wieder aktivieren.",
+    ),
 ];
 
 pub const NOUNS: &[(&str, &[&str])] = &[

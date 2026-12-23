@@ -16,6 +16,8 @@ pub struct DevicesView {
     everything: bool,
     /// Montrer aussi ce que le Gestionnaire de périphériques cache.
     hidden: bool,
+    /// Mode avancé : les blocages de Balai deviennent de simples avertissements.
+    advanced: bool,
     admin: bool,
     job: Option<Job>,
     /// Appareil à arrêter, en attente de confirmation.
@@ -35,6 +37,7 @@ impl Default for DevicesView {
             devices: None,
             everything: false,
             hidden: false,
+            advanced: false,
             admin: winapi::is_admin(),
             job: None,
             confirming: None,
@@ -45,6 +48,10 @@ impl Default for DevicesView {
 }
 
 impl DevicesView {
+    pub fn set_advanced(&mut self, advanced: bool) {
+        self.advanced = advanced;
+    }
+
     pub fn is_listed(&self) -> bool {
         self.devices.is_some()
     }
@@ -97,10 +104,11 @@ impl DevicesView {
     }
 
     fn change(&mut self, ctx: &Context, mut device: Device, enabled: bool) {
+        let anyway = self.advanced;
         self.message = None;
         self.job = Some(Job::Change(ui::spawn(ctx, move |_| {
             let name = device.name.clone();
-            match device.set_enabled(enabled) {
+            match device.set_enabled(enabled, anyway) {
                 Outcome::Done if enabled => tr!("{} est de nouveau en marche.", name),
                 Outcome::Done => tr!(
                     "{} est désactivé. Vous pouvez le réactiver ici à tout moment.",
@@ -125,8 +133,10 @@ impl DevicesView {
             .collect();
         self.message = None;
         self.job = Some(Job::Change(ui::spawn(ctx, move |_| {
-            let outcomes: Vec<Outcome> =
-                mine.into_iter().map(|mut d| d.set_enabled(true)).collect();
+            let outcomes: Vec<Outcome> = mine
+                .into_iter()
+                .map(|mut d| d.set_enabled(true, false))
+                .collect();
             if outcomes.contains(&Outcome::Refused) {
                 tr!(
                     "Certains appareils n'ont pas pu être réactivés : ils sont peut-être débranchés."
@@ -266,7 +276,7 @@ impl DevicesView {
                 ui.add_space(8.0);
                 ui::section(ui, group_title(group));
                 for device in devices {
-                    if let Some(enabled) = device_card(ui, device, idle && admin) {
+                    if let Some(enabled) = device_card(ui, device, idle && admin, self.advanced) {
                         wanted = Some((device.clone(), enabled));
                     }
                 }
@@ -278,17 +288,35 @@ impl DevicesView {
             None => {}
         }
         if let Some(device) = &self.confirming {
-            let body = format!(
+            // Un appareil que Balai déconseille d'arrêter : bouton rouge, et l'on dit pourquoi.
+            let risky = device.lock.is_some();
+            let mut body = format!(
                 "{} {}",
                 consequence(device),
                 tr!("Vous pourrez le réactiver ici à tout moment.")
             );
+            if risky {
+                body = format!(
+                    "{} {}",
+                    tr!(
+                        "Attention : Balai déconseille d'arrêter cet appareil. Si votre clavier, \
+                         votre souris ou votre écran cesse de marcher, vous ne pourrez peut-être \
+                         plus vous en servir pour le réactiver."
+                    ),
+                    body
+                );
+            }
+            let effect = if risky {
+                ui::Effect::Forever
+            } else {
+                ui::Effect::CanUndo
+            };
             let answer = ui::confirm(
                 &ctx,
                 &tr!("Désactiver {} ?", device.name),
                 &body,
                 tr!("Désactiver"),
-                ui::Effect::CanUndo,
+                effect,
             );
             if let Some(yes) = answer {
                 let device = self.confirming.take().unwrap();
@@ -383,10 +411,12 @@ fn state_label(device: &Device) -> RichText {
 }
 
 /// Renvoie l'état voulu si l'utilisateur vient de cliquer.
-fn device_card(ui: &mut Ui, device: &Device, can_change: bool) -> Option<bool> {
-    // Remettre en marche reste possible, même pour un appareil verrouillé.
+fn device_card(ui: &mut Ui, device: &Device, can_change: bool, advanced: bool) -> Option<bool> {
+    // Remettre en marche reste possible, même pour un appareil verrouillé. En mode avancé,
+    // seul un appareil débranché reste bloqué : Windows ne peut pas le régler.
     let open = can_change
-        && (device.lock.is_none() || !device.enabled && device.lock != Some(Lock::Absent));
+        && (device.lock.is_none()
+            || (advanced || !device.enabled) && device.lock != Some(Lock::Absent));
     let reason = match device.lock {
         Some(Lock::Essential) => Some(tr!("Votre PC en a besoin : à laisser en marche.")),
         Some(Lock::Refused) => Some(tr!("Windows ne permet pas d'arrêter cet appareil.")),
@@ -458,6 +488,10 @@ impl DevicesView {
 
     pub fn set_search(&mut self, text: &str) {
         self.search = text.into();
+    }
+
+    pub fn advanced(&self) -> bool {
+        self.advanced
     }
 
     pub fn set_admin(&mut self, admin: bool) {
